@@ -36,7 +36,12 @@ def test_public_ci_is_hosted_with_bounded_permissions_and_runs_import_checks():
         "types": ["opened", "synchronize", "reopened", "edited"]
     }
     assert workflow.get("on", workflow.get(True))["push"] == {"branches": ["main", "dev"]}
-    assert workflow["permissions"] == {"contents": "read", "pull-requests": "read", "actions": "read"}
+    assert workflow["permissions"] == {
+        "contents": "read",
+        "pull-requests": "read",
+        "actions": "read",
+        "checks": "read",
+    }
     assert set(workflow["jobs"]) == {
         "smoke",
         "validate",
@@ -64,10 +69,10 @@ def test_public_ci_is_hosted_with_bounded_permissions_and_runs_import_checks():
     bootstrap = next(step for step in job["steps"] if step.get("name") == "Install pinned uv")
     assert set(bootstrap) == {"name", "run"}
     assert (
-        "https://github.com/astral-sh/uv/releases/download/0.12.17/uv-x86_64-unknown-linux-gnu.tar.gz"
+        "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz"
         in bootstrap["run"]
     )
-    assert "fa82fd8dde8e8eefdecada6aa0889666556cfceb690d06e0c3bca49eb3070a63" in bootstrap["run"]
+    assert "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9" in bootstrap["run"]
     assert "sha256sum --check --strict" in bootstrap["run"]
     assert "uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx" in bootstrap["run"]
     assert '"$GITHUB_PATH"' in bootstrap["run"]
@@ -233,10 +238,12 @@ def test_artifacts_expire_after_one_day_and_keep_exact_producer_bindings():
             "run": "python3 ci/scripts/artifact_cleanup.py",
         },
     ]
+    durable_uploads = {"Upload public measurement", "Upload DEV image receipt"}
     for job in jobs.values():
         for step in job["steps"]:
             if step.get("uses", "").startswith("actions/upload-artifact@"):
-                assert step["with"]["retention-days"] == 1
+                expected_retention = 90 if step["name"] in durable_uploads else 1
+                assert step["with"]["retention-days"] == expected_retention
                 assert step["with"]["if-no-files-found"] == "error"
     for job_id, output, step_id in (
         ("validate", "image_artifact_id", "image-artifact"),

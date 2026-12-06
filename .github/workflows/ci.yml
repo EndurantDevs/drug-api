@@ -4,6 +4,7 @@ permissions:
   contents: read
   pull-requests: read
   actions: read
+  checks: read
 concurrency:
   group: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base
     && format('ci-metadata-{0}', github.event.pull_request.number) || github.event_name == 'push' && format('ci-push-{0}',
@@ -19,23 +20,27 @@ jobs:
       with:
         persist-credentials: false
     - name: Install pinned uv
-      run: "#!/usr/bin/env bash\nset -euo pipefail\n\nuv_directory=$(mktemp -d \"$RUNNER_TEMP/uv-0.12.17.XXXXXX\")\ncleanup()\
-        \ {\n  local status=$?\n  rm -f -- \"$uv_directory/archive.tar.gz\"\n  if [ \"$status\" -ne 0 ]; then rm -rf -- \"\
-        $uv_directory\"; fi\n  exit \"$status\"\n}\ntrap cleanup EXIT\ncurl --fail --location --retry 3 \\\n  --output \"\
-        $uv_directory/archive.tar.gz\" \\\n  https://github.com/astral-sh/uv/releases/download/0.12.17/uv-x86_64-unknown-linux-gnu.tar.gz\n\
-        printf '%s  %s\\n' \\\n  fa82fd8dde8e8eefdecada6aa0889666556cfceb690d06e0c3bca49eb3070a63 \\\n  \"$uv_directory/archive.tar.gz\"\
+      run: "#!/usr/bin/env bash\nset -euo pipefail\n\n# An optional fresh fixed directory keeps PATH identical across runs\
+        \ that reuse results.\nif [ -n \"${1-}\" ]; then\n  uv_directory=$1\n  mkdir -- \"$uv_directory\"\nelse\n  uv_directory=$(mktemp\
+        \ -d \"$RUNNER_TEMP/uv-0.13.13.XXXXXX\")\nfi\ncleanup() {\n  local status=$?\n  rm -f -- \"$uv_directory/archive.tar.gz\"\
+        \n  if [ \"$status\" -ne 0 ]; then rm -rf -- \"$uv_directory\"; fi\n  exit \"$status\"\n}\ntrap cleanup EXIT\ncurl_options=(--fail\
+        \ --location --retry 1 --retry-delay 1 --retry-max-time 61\n  --connect-timeout 10 --max-time 30 --output \"$uv_directory/archive.tar.gz\"\
+        )\nif ! curl \"${curl_options[@]}\" \\\n  https://releases.astral.sh/github/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz;\
+        \ then\n  rm -f -- \"$uv_directory/archive.tar.gz\"\n  curl \"${curl_options[@]}\" \\\n    https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz\n\
+        fi\nprintf '%s  %s\\n' \\\n  f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 \\\n  \"$uv_directory/archive.tar.gz\"\
         \ | sha256sum --check --strict\ntar -xzf \"$uv_directory/archive.tar.gz\" -C \"$uv_directory\" --strip-components=1\
         \ \\\n  uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx\ntest \"$(\"$uv_directory/uv\" --version |\
-        \ awk '{print $2}')\" = 0.12.17\nprintf '%s\\n' \"$uv_directory\" >> \"$GITHUB_PATH\"\n"
+        \ awk '{print $2}')\" = 0.13.13\nprintf '%s\\n' \"$uv_directory\" >> \"$GITHUB_PATH\"\n"
     - name: Install uv-managed Python
-      run: "#!/usr/bin/env bash\nset -euo pipefail\n\ntest \"$(uv --no-config --version | awk '{print $2}')\" = 0.12.17\n\
-        python_directory=$(mktemp -d \"$RUNNER_TEMP/uv-python.XXXXXX\")\ncleanup() {\n  local status=$?\n  if [ \"$status\"\
-        \ -ne 0 ]; then rm -rf -- \"$python_directory\"; fi\n  exit \"$status\"\n}\ntrap cleanup EXIT\nuv --no-config venv\
-        \ --managed-python --python 3.14.7 \"$python_directory/venv\"\npython_library=$(\"$python_directory/venv/bin/python\"\
-        \ -c 'import sysconfig; print(sysconfig.get_config_var(\"LIBDIR\"))')\ntest -d \"$python_library\"\nprintf '%s\\n'\
-        \ \"$python_directory/venv/bin\" >> \"$GITHUB_PATH\"\nprintf 'VIRTUAL_ENV=%s\\nUV_PYTHON_PREFERENCE=only-managed\\\
-        n' \"$python_directory/venv\" >> \"$GITHUB_ENV\"\nprintf 'LD_LIBRARY_PATH=%s%s\\n' \"$python_library\" \"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\
-        \ >> \"$GITHUB_ENV\"\n"
+      run: "#!/usr/bin/env bash\nset -euo pipefail\n\ntest \"$(uv --no-config --version | awk '{print $2}')\" = 0.13.13\n\
+        # An optional fresh fixed directory keeps installed launchers identical across runs.\nif [ -n \"${1-}\" ]; then\n\
+        \  python_directory=$1\n  mkdir -- \"$python_directory\"\nelse\n  python_directory=$(mktemp -d \"$RUNNER_TEMP/uv-python.XXXXXX\"\
+        )\nfi\ncleanup() {\n  local status=$?\n  if [ \"$status\" -ne 0 ]; then rm -rf -- \"$python_directory\"; fi\n  exit\
+        \ \"$status\"\n}\ntrap cleanup EXIT\nuv --no-config venv --managed-python --python 3.14.7 \"$python_directory/venv\"\
+        \npython_library=$(\"$python_directory/venv/bin/python\" -c 'import sysconfig; print(sysconfig.get_config_var(\"LIBDIR\"\
+        ))')\ntest -d \"$python_library\"\nprintf '%s\\n' \"$python_directory/venv/bin\" >> \"$GITHUB_PATH\"\nprintf 'VIRTUAL_ENV=%s\\\
+        nUV_PYTHON_PREFERENCE=only-managed\\n' \"$python_directory/venv\" >> \"$GITHUB_ENV\"\nprintf 'LD_LIBRARY_PATH=%s%s\\\
+        n' \"$python_library\" \"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\" >> \"$GITHUB_ENV\"\n"
     - name: Sync locked runtime and test dependencies
       run: uv sync --locked --no-default-groups --group test
     - name: Check public repository hygiene
@@ -53,7 +58,9 @@ jobs:
       staging_artifact_id: ${{ steps.staging.outputs.artifact-id }}
       image_artifact_id: ${{ steps.image-artifact.outputs.artifact-id }}
     env:
-      CI_REVISION: 883fac8eab876978eed0b37537f0f629fde98fdb
+      COMMON_TEST_EQUIVALENCE: 'true'
+      COMMON_TEST_STEP: Run complete public source validation
+      CI_REVISION: f507e4730fbce16631668292692b2012575e1369
       CI_ROOT: ${{ github.workspace }}/ci
       SOURCE_ROOT: ${{ github.workspace }}/source
     steps:
@@ -61,7 +68,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 883fac8eab876978eed0b37537f0f629fde98fdb
+        ref: f507e4730fbce16631668292692b2012575e1369
         path: ci
         persist-credentials: false
     - name: Install pinned uv
@@ -91,11 +98,16 @@ jobs:
         git -C "$SOURCE_ROOT" merge-base --is-ancestor "$BASE_SHA" HEAD
 
         '
+    - name: Prepare read-only common-test evidence
+      env:
+        GH_TOKEN: ${{ github.token }}
+      working-directory: ${{ github.workspace }}
+      run: python3 "$CI_ROOT/scripts/common_test_broker.py" --source-root "$SOURCE_ROOT" --source-repository "$SOURCE_REPOSITORY"
+        --step "$COMMON_TEST_STEP" --directory "$RUNNER_TEMP/common-test-evidence"
     - name: Run complete public source validation
       env:
         PUBLIC_CI_ARTIFACT_ROOT: ${{ runner.temp }}/drug-public-measurement
         PUBLIC_CI_EXPORT_IMAGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '1' || '0' }}
-        GH_TOKEN: ${{ github.token }}
       run: bash "$CI_ROOT/scripts/drug/check" measure
     - name: Upload tested DEV image
       id: image-artifact
@@ -119,6 +131,14 @@ jobs:
           '
         if-no-files-found: error
         retention-days: 1
+    - name: Upload verified common-test measurements
+      if: success() && env.COMMON_TEST_ARTIFACT_NAME != ''
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: ${{ env.COMMON_TEST_ARTIFACT_NAME }}
+        path: ${{ runner.temp }}/common-test-measurements
+        if-no-files-found: error
+        retention-days: 1
     if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
       && (success()) }}
   publish:
@@ -127,7 +147,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CI_REVISION: 883fac8eab876978eed0b37537f0f629fde98fdb
+      CI_REVISION: f507e4730fbce16631668292692b2012575e1369
       CI_ROOT: ${{ github.workspace }}/ci
       SOURCE_ROOT: ${{ github.workspace }}/source
     steps:
@@ -149,16 +169,18 @@ jobs:
         \ // .created_at), .id, .run_attempt])\n        | last\n        | if . == null then \"pending\"\n          elif .status\
         \ != \"completed\" then \"pending\"\n          elif .conclusion == \"success\" then \"success\"\n          else \"\
         failed\"\n          end'\n  )\"; then\n    validation_state=pending\n  fi\n  case \"$validation_state\" in\n    success)\
-        \ exit 0 ;;\n    failed)\n      printf 'No successful full validation exists for source %s at base %s.\\n' \"$SOURCE_SHA\"\
+        \ exit 0 ;;\n    failed)\n      printf 'METADATA_VALIDATION_DEPENDENCY_FAILED source=%s base=%s\\n' \"$SOURCE_SHA\"\
+        \ \"$BASE_SHA\" >&2\n      printf 'No successful full validation exists for source %s at base %s.\\n' \"$SOURCE_SHA\"\
         \ \"$BASE_SHA\" >&2\n      exit 1\n      ;;\n    pending)\n      if (( SECONDS >= deadline )); then\n        printf\
-        \ 'Timed out waiting for full validation of source %s at base %s.\\n' \"$SOURCE_SHA\" \"$BASE_SHA\" >&2\n        exit\
-        \ 1\n      fi\n      sleep 15\n      ;;\n    *)\n      printf 'Unexpected full-validation state: %s.\\n' \"$validation_state\"\
+        \ 'METADATA_VALIDATION_DEPENDENCY_FAILED source=%s base=%s\\n' \"$SOURCE_SHA\" \"$BASE_SHA\" >&2\n        printf 'Timed\
+        \ out waiting for full validation of source %s at base %s.\\n' \"$SOURCE_SHA\" \"$BASE_SHA\" >&2\n        exit 1\n\
+        \      fi\n      sleep 15\n      ;;\n    *)\n      printf 'Unexpected full-validation state: %s.\\n' \"$validation_state\"\
         \ >&2\n      exit 1\n      ;;\n  esac\ndone\n"
     - name: Check out pinned public validation
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 883fac8eab876978eed0b37537f0f629fde98fdb
+        ref: f507e4730fbce16631668292692b2012575e1369
         path: ci
         persist-credentials: false
       if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
@@ -186,8 +208,15 @@ jobs:
         persist-credentials: false
       if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
         && (success()) }}
+    - name: Refresh current and original native test provenance
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$CI_ROOT/scripts/common_test_verify.py" --source-repository "$SOURCE_REPOSITORY" --source-sha "$SOURCE_SHA"
+        --output "$RUNNER_TEMP/common-test-current-verification.json"
+      if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
+        && (success()) }}
     - name: Download exact completed validation data
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         artifact-ids: ${{ needs.validate.outputs.staging_artifact_id }}
         path: ${{ runner.temp }}/drug-staging
@@ -219,7 +248,7 @@ jobs:
 
           '
         if-no-files-found: error
-        retention-days: 1
+        retention-days: 90
       if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
         && (success()) }}
     outputs:
@@ -240,7 +269,7 @@ jobs:
       actions: read
       packages: write
     env:
-      CI_REVISION: 883fac8eab876978eed0b37537f0f629fde98fdb
+      CI_REVISION: f507e4730fbce16631668292692b2012575e1369
       PYTHONDONTWRITEBYTECODE: '1'
       IMAGE_ARTIFACT_ID: ${{ needs.validate.outputs.image_artifact_id }}
       MEASUREMENT_ARTIFACT_ID: ${{ needs.publish.outputs.measurement_artifact_id }}
@@ -249,7 +278,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 883fac8eab876978eed0b37537f0f629fde98fdb
+        ref: f507e4730fbce16631668292692b2012575e1369
         path: ci
         persist-credentials: false
     - name: Install pinned uv
@@ -263,7 +292,7 @@ jobs:
       run: python3 ci/scripts/source_image.py prepare
     - name: Download validated image archive
       if: steps.image.outputs.publish == 'true'
-      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
       with:
         artifact-ids: ${{ steps.image.outputs.artifact_id }}
         digest-mismatch: error
@@ -276,6 +305,7 @@ jobs:
       run: python3 ci/scripts/source_image.py stage
     - name: Upload DEV image publication intent
       if: steps.image.outputs.publish == 'true'
+      id: intent-artifact
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
         name: drug-public-image-intent-${{ github.run_id }}-${{ github.run_attempt }}
@@ -286,6 +316,7 @@ jobs:
       if: steps.image.outputs.publish == 'true'
       env:
         GH_TOKEN: ${{ github.token }}
+        IMAGE_INTENT_ARTIFACT_ID: ${{ steps.intent-artifact.outputs.artifact-id }}
       run: python3 ci/scripts/source_image.py publish
     - name: Upload DEV image receipt
       if: steps.image.outputs.publish == 'true'
@@ -295,11 +326,13 @@ jobs:
         name: drug-public-image-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/public-image-receipt/image.json
         if-no-files-found: error
-        retention-days: 1
+        retention-days: 90
     - name: Reconcile DEV image publication
       if: always() && steps.image.outputs.publish == 'true'
       env:
         GH_TOKEN: ${{ github.token }}
+        IMAGE_INTENT_ARTIFACT_ID: ${{ steps.intent-artifact.outputs.artifact-id }}
+        IMAGE_RECEIPT_ARTIFACT_ID: ${{ steps.receipt-artifact.outputs.artifact-id }}
       run: python3 ci/scripts/source_image.py reconcile
     outputs:
       receipt_artifact_id: ${{ steps.receipt-artifact.outputs.artifact-id }}
@@ -324,7 +357,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 883fac8eab876978eed0b37537f0f629fde98fdb
+        ref: f507e4730fbce16631668292692b2012575e1369
         path: ci
         persist-credentials: false
     - name: Install pinned uv
