@@ -60,7 +60,7 @@ jobs:
     env:
       COMMON_TEST_EQUIVALENCE: 'true'
       COMMON_TEST_STEP: Run complete public source validation
-      CI_REVISION: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+      CI_REVISION: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
       CI_ROOT: ${{ github.workspace }}/ci
       SOURCE_ROOT: ${{ github.workspace }}/source
     steps:
@@ -68,7 +68,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+        ref: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
         path: ci
         persist-credentials: false
     - name: Install pinned uv
@@ -148,7 +148,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CI_REVISION: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+      CI_REVISION: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
       CI_ROOT: ${{ github.workspace }}/ci
       SOURCE_ROOT: ${{ github.workspace }}/source
     steps:
@@ -181,7 +181,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+        ref: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
         path: ci
         persist-credentials: false
       if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
@@ -270,7 +270,7 @@ jobs:
       actions: read
       packages: write
     env:
-      CI_REVISION: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+      CI_REVISION: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
       PYTHONDONTWRITEBYTECODE: '1'
       IMAGE_ARTIFACT_ID: ${{ needs.validate.outputs.image_artifact_id }}
       MEASUREMENT_ARTIFACT_ID: ${{ needs.publish.outputs.measurement_artifact_id }}
@@ -279,7 +279,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+        ref: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
         path: ci
         persist-credentials: false
     - name: Install pinned uv
@@ -358,7 +358,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
+        ref: f43dd4de7cfe99f09b4a244c55cf864f01f9526a
         path: ci
         persist-credentials: false
     - name: Install pinned uv
