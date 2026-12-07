@@ -60,7 +60,7 @@ jobs:
     env:
       COMMON_TEST_EQUIVALENCE: 'true'
       COMMON_TEST_STEP: Run complete public source validation
-      CI_REVISION: f507e4730fbce16631668292692b2012575e1369
+      CI_REVISION: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
       CI_ROOT: ${{ github.workspace }}/ci
       SOURCE_ROOT: ${{ github.workspace }}/source
     steps:
@@ -68,7 +68,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: f507e4730fbce16631668292692b2012575e1369
+        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
         path: ci
         persist-credentials: false
     - name: Install pinned uv
@@ -108,6 +108,7 @@ jobs:
       env:
         PUBLIC_CI_ARTIFACT_ROOT: ${{ runner.temp }}/drug-public-measurement
         PUBLIC_CI_EXPORT_IMAGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && '1' || '0' }}
+        GH_TOKEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' && github.token || '' }}
       run: bash "$CI_ROOT/scripts/drug/check" measure
     - name: Upload tested DEV image
       id: image-artifact
@@ -147,7 +148,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CI_REVISION: f507e4730fbce16631668292692b2012575e1369
+      CI_REVISION: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
       CI_ROOT: ${{ github.workspace }}/ci
       SOURCE_ROOT: ${{ github.workspace }}/source
     steps:
@@ -180,7 +181,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: f507e4730fbce16631668292692b2012575e1369
+        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
         path: ci
         persist-credentials: false
       if: ${{ !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.base)
@@ -269,7 +270,7 @@ jobs:
       actions: read
       packages: write
     env:
-      CI_REVISION: f507e4730fbce16631668292692b2012575e1369
+      CI_REVISION: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
       PYTHONDONTWRITEBYTECODE: '1'
       IMAGE_ARTIFACT_ID: ${{ needs.validate.outputs.image_artifact_id }}
       MEASUREMENT_ARTIFACT_ID: ${{ needs.publish.outputs.measurement_artifact_id }}
@@ -278,7 +279,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: f507e4730fbce16631668292692b2012575e1369
+        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
         path: ci
         persist-credentials: false
     - name: Install pinned uv
@@ -357,7 +358,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       with:
         repository: EndurantDevs/endurant-ci
-        ref: f507e4730fbce16631668292692b2012575e1369
+        ref: 828f854b2c62ded0854439c5cc22b3927dbd1b1a
         path: ci
         persist-credentials: false
     - name: Install pinned uv
