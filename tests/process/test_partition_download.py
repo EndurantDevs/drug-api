@@ -1,9 +1,12 @@
 """Partition download metadata stays bound to its control run."""
 
+import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from async_unzip import unzipper
 
 from process import partition_download
 from process.partition_download import PartitionDownloadSpec, _new_batch_task, _partition_context
@@ -69,10 +72,44 @@ async def test_partition_archive_is_extracted_before_batching(monkeypatch):
     context = partition_download._PartitionContext("run-3", 0, 0, 1, 1)
     spec = PartitionDownloadSpec("label", "DrugLabel", "save-labels", "download", "labels")
 
-    assert await partition_download._download_and_enqueue_batches(
-        object(), {"file": "https://example.test/partition.json.zip"}, context, spec
-    ) == 2
+    assert (
+        await partition_download._download_and_enqueue_batches(
+            object(), {"file": "https://example.test/partition.json.zip"}, context, spec
+        )
+        == 2
+    )
     assert [call[0] for call in calls] == ["download", "extract", "enqueue"]
     assert calls[0][2].endswith("/partition.json.zip")
     assert calls[1][1] == calls[0][2]
     assert calls[2][1].endswith("/partition.json")
+
+
+@pytest.mark.asyncio
+async def test_partition_archive_extracts_with_rust_engine(monkeypatch):
+    monkeypatch.delenv("ASYNC_UNZIP_ENGINE", raising=False)
+    assert "rust" in unzipper.AVAILABLE_ENGINES
+    assert unzipper._resolve_engine(None) == "rust"
+
+    payload = b'{"results":[{"id":"abc-123"}]}'
+    extracted_payloads = []
+
+    async def download(_url, destination):
+        with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("partition.json", payload)
+
+    async def enqueue(_redis, _task, _context, _spec, json_file):
+        extracted_payloads.append(Path(json_file).read_bytes())
+        return 1
+
+    monkeypatch.setattr(partition_download, "download_it_and_save", download)
+    monkeypatch.setattr(partition_download, "_enqueue_batches_from_json", enqueue)
+    context = partition_download._PartitionContext("run-4", 0, 1, 1, 1)
+    spec = PartitionDownloadSpec("label", "DrugLabel", "save-labels", "download", "labels")
+
+    assert (
+        await partition_download._download_and_enqueue_batches(
+            object(), {"file": "https://example.test/partition.json.zip"}, context, spec
+        )
+        == 1
+    )
+    assert extracted_payloads == [payload]
