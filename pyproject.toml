@@ -9,7 +9,7 @@ dependencies = [
     "anyio==4.16.0",
     "arq==0.28.0",
     "async-timeout==5.0.1",
-    "async-unzip==0.8.2",
+    "async-unzip==0.9.1",
     "asyncpg==0.32.0",
     "caio==0.12.10",
     "certifi==2026.11.20",
