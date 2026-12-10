@@ -113,7 +113,7 @@ jobs:
     - name: Upload tested DEV image
       id: image-artifact
       if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: drug-public-image-staging-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/drug-public-image-staging-${{ github.run_id }}-${{ github.run_attempt }}/
@@ -122,7 +122,7 @@ jobs:
         compression-level: 0
     - name: Upload public coverage staging data
       id: staging
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: drug-public-staging-${{ github.run_id }}-${{ github.run_attempt }}
         path: 'source/test-coverage-python.json
@@ -134,7 +134,7 @@ jobs:
         retention-days: 1
     - name: Upload verified common-test measurements
       if: success() && env.COMMON_TEST_ARTIFACT_NAME != ''
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: ${{ env.COMMON_TEST_ARTIFACT_NAME }}
         path: ${{ runner.temp }}/common-test-measurements
@@ -238,7 +238,7 @@ jobs:
         && (success()) }}
     - name: Upload public measurement
       id: measurement-artifact
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: drug-public-measurement-${{ github.run_id }}-${{ github.run_attempt }}
         path: '${{ runner.temp }}/drug-public-measurement/test-coverage-python.json
@@ -307,7 +307,7 @@ jobs:
     - name: Upload DEV image publication intent
       if: steps.image.outputs.publish == 'true'
       id: intent-artifact
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: drug-public-image-intent-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/public-image-intent/intent.json
@@ -322,7 +322,7 @@ jobs:
     - name: Upload DEV image receipt
       if: steps.image.outputs.publish == 'true'
       id: receipt-artifact
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:
         name: drug-public-image-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/public-image-receipt/image.json
