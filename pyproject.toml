@@ -3,7 +3,7 @@ name = "healthporta-drug-api"
 version = "0"
 requires-python = ">=3.14"
 dependencies = [
-    "aiofile==3.12.3",
+    "aiofile==3.13.0",
     "aiofiles==25.1.0",
     "alembic==1.20.1",
     "anyio==4.16.0",
@@ -21,12 +21,12 @@ dependencies = [
     "httptools==0.9.0",
     "httpx==0.29.0",
     "humanize==4.17.0",
-    "idna==3.21",
+    "idna==3.22",
     "ijson==3.6.0",
     "mako==1.4.3",
     "markupsafe==3.0.4",
     "msgpack==1.2.4",
-    "multidict==6.9.1",
+    "multidict==7.2.1",
     "packaging==26.4",
     "pyaml==26.7.0",
     "pydantic==2.14.4",
@@ -46,7 +46,7 @@ dependencies = [
     "tracerite<2.7",
     "typing-extensions==4.16.0",
     "ujson==6.1.0",
-    "uvloop==0.23.0",
+    "uvloop==0.24.0",
     "websockets==17.4",
     "wrapt==2.5.2",
 ]
@@ -59,7 +59,7 @@ test = [
 dev = [
     { include-group = "test" },
     "coverage==7.18.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pip-audit==2.10.1",
 ]
 
