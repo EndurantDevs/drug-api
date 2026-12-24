@@ -33,7 +33,7 @@ def test_uv_lock_is_the_only_binary_dependency_install_path():
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
     uv = project["tool"]["uv"]
     assert project["project"]["requires-python"] == ">=3.14"
-    assert uv == {"package": False, "no-build": True, "required-version": "==0.13.13"}
+    assert uv == {"package": False, "no-build": True, "required-version": "==0.14.0"}
     assert not (root / "requirements.txt").exists()
     assert not (root / "requirements-dev.txt").exists()
     assert all(
@@ -43,7 +43,7 @@ def test_uv_lock_is_the_only_binary_dependency_install_path():
     )
     dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
     assert (
-        "ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af"
+        "ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f"
         in dockerfile
     )
     assert "uv sync --locked --no-dev" in dockerfile
