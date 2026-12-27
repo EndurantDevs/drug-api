@@ -1,24 +1,28 @@
 """Kubernetes Job manifest builders for import workers."""
 
 import hashlib
-import os
 from pathlib import Path
 from typing import Any
 
+from db.config import WorkerSettings, load_control_settings, load_worker_settings
+
 _ENGINE_LABEL = "drug"
+WORKER_JOB_PYTHON = "/opt/venv/bin/python"
+WORKER_JOB_PVC_VOLUME_NAME = "import-workdir"
 
 
 def worker_job_manifest(
     spec: Any, payload: dict[str, Any], image: str, *, previous_job_uid: str | None = None
 ) -> dict[str, Any]:
     """Build the Kubernetes Job manifest for one import worker."""
+    settings = load_worker_settings()
     job_name = worker_job_name(spec, payload, previous_job_uid=previous_job_uid)
     run_id = str(payload.get("run_id") or "").strip()
-    volumes_list = _worker_job_pvc_volumes()
+    volumes_list = _worker_job_pvc_volumes(settings)
     labels_dict = _worker_job_labels(spec, run_id)
-    container_dict = _worker_job_container(spec, payload, image, volumes_list)
-    pod_spec_dict = _worker_job_pod_spec(container_dict, volumes_list)
-    job_spec_dict = _worker_job_spec(labels_dict, pod_spec_dict)
+    container_dict = _worker_job_container(spec, payload, image, volumes_list, settings)
+    pod_spec_dict = _worker_job_pod_spec(container_dict, volumes_list, settings)
+    job_spec_dict = _worker_job_spec(labels_dict, pod_spec_dict, settings)
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -51,7 +55,7 @@ def worker_job_name(spec: Any, payload: dict[str, Any], *, previous_job_uid: str
 
 def worker_python() -> str:
     """Return the Python executable path used inside Kubernetes worker jobs."""
-    return os.getenv("HLTHPRT_WORKER_JOB_PYTHON", "/opt/venv/bin/python")
+    return WORKER_JOB_PYTHON
 
 
 def _worker_job_container(
@@ -59,10 +63,12 @@ def _worker_job_container(
     worker_request: dict[str, Any],
     image: str,
     volumes_list: list[dict[str, Any]],
+    settings: WorkerSettings,
 ) -> dict[str, Any]:
+    node_id = load_control_settings().import_node_id or ""
     env_list = [
         {"name": "HLTHPRT_WORKER_LAUNCHER", "value": "process"},
-        {"name": "HLTHPRT_IMPORT_NODE_ID", "value": os.getenv("HLTHPRT_IMPORT_NODE_ID", "")},
+        {"name": "HLTHPRT_IMPORT_NODE_ID", "value": node_id},
     ]
     if spec.worker_class == "process.Labeling":
         env_list.extend(
@@ -85,16 +91,16 @@ def _worker_job_container(
     container_dict: dict[str, Any] = {
         "name": "worker",
         "image": image,
-        "imagePullPolicy": os.getenv("HLTHPRT_WORKER_JOB_IMAGE_PULL_POLICY", "IfNotPresent"),
+        "imagePullPolicy": settings.job_image_pull_policy,
         "workingDir": str(_repo_root()),
         "command": [worker_python(), str(_main_path()), "worker", spec.worker_class, "--burst"],
         "env": env_list,
         "securityContext": _worker_job_container_security_context(),
     }
-    env_sources_list = _worker_job_env_from()
+    env_sources_list = _worker_job_env_from(settings)
     if env_sources_list:
         container_dict["envFrom"] = env_sources_list
-    resources_dict = _worker_job_resources()
+    resources_dict = _worker_job_resources(settings)
     if resources_dict:
         container_dict["resources"] = resources_dict
     if volumes_list:
@@ -105,6 +111,7 @@ def _worker_job_container(
 def _worker_job_pod_spec(
     container_dict: dict[str, Any],
     volumes_list: list[dict[str, Any]],
+    settings: WorkerSettings,
 ) -> dict[str, Any]:
     pod_spec_dict: dict[str, Any] = {
         "restartPolicy": "Never",
@@ -114,12 +121,10 @@ def _worker_job_pod_spec(
     }
     if volumes_list:
         pod_spec_dict["volumes"] = [volume_pair_dict["volume"] for volume_pair_dict in volumes_list]
-    service_account = os.getenv("HLTHPRT_WORKER_JOB_SERVICE_ACCOUNT", "").strip()
-    if service_account:
-        pod_spec_dict["serviceAccountName"] = service_account
-    pull_secret = os.getenv("HLTHPRT_WORKER_JOB_IMAGE_PULL_SECRET", "").strip()
-    if pull_secret:
-        pod_spec_dict["imagePullSecrets"] = [{"name": secret_name} for secret_name in _csv(pull_secret)]
+    if settings.job_service_account:
+        pod_spec_dict["serviceAccountName"] = settings.job_service_account
+    if settings.job_image_pull_secrets:
+        pod_spec_dict["imagePullSecrets"] = [{"name": secret_name} for secret_name in settings.job_image_pull_secrets]
     return pod_spec_dict
 
 
@@ -136,26 +141,27 @@ def _worker_job_labels(spec: Any, run_id: str) -> dict[str, str]:
     return labels_dict
 
 
-def _worker_job_spec(labels_dict: dict[str, str], pod_spec_dict: dict[str, Any]) -> dict[str, Any]:
+def _worker_job_spec(
+    labels_dict: dict[str, str], pod_spec_dict: dict[str, Any], settings: WorkerSettings
+) -> dict[str, Any]:
     job_spec_dict: dict[str, Any] = {
-        "backoffLimit": int(os.getenv("HLTHPRT_WORKER_JOB_BACKOFF_LIMIT", "0")),
-        "ttlSecondsAfterFinished": int(os.getenv("HLTHPRT_WORKER_JOB_TTL_SECONDS", "86400")),
+        "backoffLimit": settings.job_backoff_limit,
+        "ttlSecondsAfterFinished": settings.job_ttl_seconds,
         "template": {
             "metadata": {"labels": labels_dict},
             "spec": pod_spec_dict,
         },
     }
-    active_deadline_seconds = int(os.getenv("HLTHPRT_WORKER_JOB_ACTIVE_DEADLINE_SECONDS", "0") or "0")
-    if active_deadline_seconds > 0:
-        job_spec_dict["activeDeadlineSeconds"] = active_deadline_seconds
+    if settings.job_active_deadline_seconds > 0:
+        job_spec_dict["activeDeadlineSeconds"] = settings.job_active_deadline_seconds
     return job_spec_dict
 
 
-def _worker_job_env_from() -> list[dict[str, Any]]:
+def _worker_job_env_from(settings: WorkerSettings) -> list[dict[str, Any]]:
     env_sources_list: list[dict[str, Any]] = []
-    for name in _csv(os.getenv("HLTHPRT_WORKER_JOB_ENV_FROM_CONFIGMAP", "")):
+    for name in settings.job_env_from_configmaps:
         env_sources_list.append({"configMapRef": {"name": name}})
-    for name in _csv(os.getenv("HLTHPRT_WORKER_JOB_ENV_FROM_SECRET", "")):
+    for name in settings.job_env_from_secrets:
         env_sources_list.append({"secretRef": {"name": name}})
     return env_sources_list
 
@@ -180,20 +186,20 @@ def _worker_job_pod_security_context(*, has_pvc: bool) -> dict[str, Any]:
     return security_context_dict
 
 
-def _worker_job_resources() -> dict[str, Any]:
+def _worker_job_resources(settings: WorkerSettings) -> dict[str, Any]:
     resource_requests_dict = {
         key: value
         for key, value in {
-            "cpu": os.getenv("HLTHPRT_WORKER_JOB_CPU_REQUEST", "").strip(),
-            "memory": os.getenv("HLTHPRT_WORKER_JOB_MEMORY_REQUEST", "").strip(),
+            "cpu": settings.job_cpu_request,
+            "memory": settings.job_memory_request,
         }.items()
         if value
     }
     resource_limits_dict = {
         key: value
         for key, value in {
-            "cpu": os.getenv("HLTHPRT_WORKER_JOB_CPU_LIMIT", "").strip(),
-            "memory": os.getenv("HLTHPRT_WORKER_JOB_MEMORY_LIMIT", "").strip(),
+            "cpu": settings.job_cpu_limit,
+            "memory": settings.job_memory_limit,
         }.items()
         if value
     }
@@ -205,13 +211,13 @@ def _worker_job_resources() -> dict[str, Any]:
     return resources_dict
 
 
-def _worker_job_pvc_volumes() -> list[dict[str, Any]]:
-    claim_name = os.getenv("HLTHPRT_WORKER_JOB_PVC_NAME", "").strip()
-    mount_path = os.getenv("HLTHPRT_WORKER_JOB_PVC_MOUNT_PATH", "").strip()
+def _worker_job_pvc_volumes(settings: WorkerSettings) -> list[dict[str, Any]]:
+    claim_name = settings.job_pvc_name
+    mount_path = settings.job_pvc_mount_path
     if not claim_name or not mount_path:
         return []
 
-    volume_name = os.getenv("HLTHPRT_WORKER_JOB_PVC_VOLUME_NAME", "import-workdir").strip() or "import-workdir"
+    volume_name = WORKER_JOB_PVC_VOLUME_NAME
     return [
         {
             "volume": {
@@ -233,10 +239,6 @@ def _label_hash(value: str) -> str:
 def _dns_safe(value: str) -> str:
     chars = [char.lower() if char.isalnum() else "-" for char in value]
     return "-".join(part for part in "".join(chars).split("-") if part) or "worker"
-
-
-def _csv(raw: str) -> list[str]:
-    return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 def _repo_root() -> Path:

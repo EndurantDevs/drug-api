@@ -56,6 +56,7 @@ def _worker_transport(jobs_dict, calls_list):
 @pytest.fixture
 def replacement_case(monkeypatch):
     image = "ghcr.io/example/worker@sha256:" + "1" * 64
+    monkeypatch.delenv("HLTHPRT_DB_SCHEMA", raising=False)
     monkeypatch.setenv("DB_SCHEMA", "sample")
     monkeypatch.setenv("HLTHPRT_IMPORT_NODE_ID", "example-node")
     monkeypatch.setenv("HLTHPRT_WORKER_LAUNCHER", "kubernetes")

@@ -36,7 +36,8 @@ no metadata detection or fallback to a different publisher.
 - `direct` is the default for legacy compatibility. The coordinator retains its
   paired-table swap and existing `ndc-publication-v1` result. It is not a completed
   protected-publication deployment.
-- `handoff` requires `DB_SCHEMA=rx_data` (also the default schema) and a nonempty,
+- `handoff` requires `HLTHPRT_DB_SCHEMA=rx_data` (or transition alias
+  `DB_SCHEMA=rx_data`, also the default schema) and a nonempty,
   unpadded `HLTHPRT_IMPORT_NODE_ID`. Managed runs must already have that same node
   identity; standalone runs record it when created. Run IDs must match
   `[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}` before any database or acquisition work.
@@ -152,10 +153,11 @@ switching to this coordinator.
 - `HLTHPRT_NDC_JOB_TIMEOUT_SECONDS` defaults to 86400 (24 hours), replacing the
   previous ARQ default of 300 seconds per partition job. One coordinator runs per
   worker; its awaited partition tasks retain useful parallelism.
-- `HLTHPRT_NDC_PARTITION_CONCURRENCY` defaults to 4 and accepts 1 through 16.
-- `HLTHPRT_NDC_PARTITION_TIMEOUT_SECONDS` defaults to 14400 (4 hours), with a maximum
-  of one day. Failures cancel and drain the other partition tasks.
-- `SAVE_PER_PACK` defaults to 100 source records and accepts 1 through 500. Native
+- Partition acquisition uses a bounded concurrency of 4 (validated 1 through 16)
+  and a 14400-second (4-hour) per-partition deadline (validated up to one day).
+  Failures cancel and drain the other partition tasks.
+- `HLTHPRT_SAVE_PER_PACK` (with transition alias `SAVE_PER_PACK`) defaults to 100
+  source records and accepts 1 through 500. Native
   COPY uses at most 5000 normalized rows at a time inside each paired batch.
 - The manifest is capped at 16 MiB and 64 partitions; each downloaded archive and
   its extracted JSON are capped at 32 GiB. Model projections are capped at 32 GiB

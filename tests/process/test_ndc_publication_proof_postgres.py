@@ -121,6 +121,7 @@ async def handoff_case(monkeypatch):
         await connection.execute(text("SET lock_timeout='5s'"))
         allocation = await _allocate_handoff_database(connection, cleanup)
         monkeypatch.setenv("HLTHPRT_DB_DATABASE", allocation.name)
+        monkeypatch.setenv("HLTHPRT_DB_SCHEMA", "rx_data")
         monkeypatch.setenv("DB_SCHEMA", "rx_data")
         monkeypatch.setenv("HLTHPRT_NDC_PUBLICATION_MODE", "handoff")
         monkeypatch.setenv("HLTHPRT_IMPORT_NODE_ID", "synthetic-node")
@@ -671,16 +672,15 @@ async def test_coordinator_publishes_acquired_pair_with_source_proof(publication
     )
     manifest_url = "https://example.test/ndc/manifest.json"
     section_dict, payloads_by_url, temporary_paths = install_coordinator_sources(monkeypatch, manifest_url)
-    monkeypatch.setattr(ndc_product, "db", case.database)
-    monkeypatch.setattr(control_lifecycle, "db", case.database)
-    monkeypatch.setattr(ndc_product, "enqueue_live_progress", Mock())
-    monkeypatch.setattr(ndc_product, "enqueue_status_event", Mock())
-    monkeypatch.setattr(control_lifecycle, "enqueue_live_progress", Mock())
-    monkeypatch.setattr(control_lifecycle, "enqueue_status_event", Mock())
+    for module in (ndc_product, control_lifecycle):
+        monkeypatch.setattr(module, "db", case.database)
+        monkeypatch.setattr(module, "enqueue_live_progress", Mock())
+        monkeypatch.setattr(module, "enqueue_status_event", Mock())
+    monkeypatch.setenv("HLTHPRT_DB_SCHEMA", case.schema)
     monkeypatch.setenv("DB_SCHEMA", case.schema)
     monkeypatch.setenv("HLTHPRT_MAIN_RX_JSON_URL", manifest_url)
+    monkeypatch.delenv("HLTHPRT_SAVE_PER_PACK", raising=False)
     monkeypatch.setenv("SAVE_PER_PACK", "1")
-    monkeypatch.setenv("HLTHPRT_NDC_PARTITION_CONCURRENCY", "2")
     before = await _pair_state(case)
     receipt = await ndc_product.init_file({}, {"run_id": run_id})
     run = await case.database.first(f"SELECT * FROM {case.schema}.import_run WHERE run_id=:run_id", run_id=run_id)
@@ -727,8 +727,8 @@ def _configure_handoff_coordinator(case, monkeypatch):
         monkeypatch.setattr(module, "enqueue_live_progress", Mock())
         monkeypatch.setattr(module, "enqueue_status_event", Mock())
     monkeypatch.setenv("HLTHPRT_MAIN_RX_JSON_URL", manifest_url)
+    monkeypatch.delenv("HLTHPRT_SAVE_PER_PACK", raising=False)
     monkeypatch.setenv("SAVE_PER_PACK", "1")
-    monkeypatch.setenv("HLTHPRT_NDC_PARTITION_CONCURRENCY", "2")
     return section_dict, payloads_by_url, temporary_paths
 
 

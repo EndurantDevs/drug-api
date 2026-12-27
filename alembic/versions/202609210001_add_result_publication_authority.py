@@ -7,7 +7,6 @@ Create Date: 2026-09-21 00:01:00
 
 from __future__ import annotations
 
-import os
 import re
 from uuid import uuid4
 
@@ -15,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from alembic import op
+from db.config import resolve_db_schema
 
 revision = "202609210001"
 down_revision = "3a9f2f5e4c1b"
@@ -26,7 +26,7 @@ _FORMAT = "drug-result-consumed-dependencies-v1"
 
 
 def _schema() -> str:
-    schema = os.getenv("DB_SCHEMA") or "rx_data"
+    schema = resolve_db_schema()
     if not _IDENTIFIER.fullmatch(schema) or len(schema.encode()) > 63:
         raise RuntimeError("result publication schema is invalid")
     return schema

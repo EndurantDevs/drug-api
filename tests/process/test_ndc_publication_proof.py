@@ -70,6 +70,7 @@ async def test_acquisition_authenticates_actual_archives_and_acknowledges_every_
         "https://synthetic.invalid/manifest": _manifest(partitions),
     }
     created_paths = _install_downloads(monkeypatch, payloads_by_url)
+    monkeypatch.delenv("HLTHPRT_SAVE_PER_PACK", raising=False)
     monkeypatch.setenv("SAVE_PER_PACK", "1")
     batches = []
 
@@ -109,6 +110,7 @@ async def test_partition_failure_after_earlier_acknowledgment_never_returns_clos
     if failure == "census":
         partition_dict["records"] = 3
     paths = _install_downloads(monkeypatch, {partition_dict["file"]: payload})
+    monkeypatch.delenv("HLTHPRT_SAVE_PER_PACK", raising=False)
     monkeypatch.setenv("SAVE_PER_PACK", "1")
     acknowledged_records = []
 
@@ -144,9 +146,8 @@ async def test_parallel_failure_or_cancellation_drains_peer_work(monkeypatch, sh
             released.set()
 
     monkeypatch.setattr(ndc_acquire, "_consume_declared_ndc_partition", consume_partition)
-    monkeypatch.setenv("HLTHPRT_NDC_PARTITION_CONCURRENCY", "2")
     manifest_dict = {"selected": [{"file": "one"}, {"file": "two"}], "sample_limit": 0}
-    task = asyncio.create_task(ndc_acquire.consume_ndc_partitions(manifest_dict, AsyncMock()))
+    task = asyncio.create_task(ndc_acquire.consume_ndc_partitions(manifest_dict, AsyncMock(), concurrency=2))
     if should_cancel:
         await started.wait()
         task.cancel()
@@ -350,15 +351,13 @@ async def test_download_digest_covers_exact_written_chunks_and_enforces_cap(limi
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("limit", ["0", "17", "nan"])
-async def test_partition_admission_rejects_unbounded_settings(monkeypatch, limit):
-    if limit == "nan":
-        monkeypatch.setenv("HLTHPRT_NDC_PARTITION_TIMEOUT_SECONDS", limit)
-    else:
-        monkeypatch.setenv("HLTHPRT_NDC_PARTITION_CONCURRENCY", limit)
+@pytest.mark.parametrize(
+    "limit_kwargs", [{"concurrency": 0}, {"concurrency": 17}, {"partition_timeout_seconds": float("nan")}]
+)
+async def test_partition_admission_rejects_unbounded_settings(limit_kwargs):
     manifest_dict = {"selected": [{"file": "one"}], "sample_limit": 0}
-    with pytest.raises(ExceptionGroup if limit == "nan" else ValueError):
-        await ndc_acquire.consume_ndc_partitions(manifest_dict, AsyncMock())
+    with pytest.raises(ValueError):
+        await ndc_acquire.consume_ndc_partitions(manifest_dict, AsyncMock(), **limit_kwargs)
 
 
 @pytest.mark.asyncio

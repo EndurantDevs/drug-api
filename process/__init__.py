@@ -1,13 +1,21 @@
 import asyncio
-import os
 
 import click
 import msgpack
 import uvloop
 
+from db.config import (
+    resolve_label_job_timeout_seconds,
+    resolve_label_queue_name,
+    resolve_ndc_job_timeout_seconds,
+    resolve_ndc_queue_name,
+)
 from db.connection import init_db
 from db.models import db
 from process.control_lifecycle import control_single_job_start
+from process.drug_indications import (
+    DRUG_INDICATIONS_TEST_LIMIT,
+)
 from process.drug_indications import import_drug_indications as import_drug_indications
 from process.drug_indications import main as initiate_drug_indications_import
 from process.label import (
@@ -25,19 +33,16 @@ from process.redis_config import redis_settings
 
 uvloop.install()
 
-NDC_QUEUE_NAME = (
-    os.environ.get("HLTHPRT_ARQ_QUEUE_NDC") or os.environ.get("ARQ_QUEUE_NDC") or "arq:queue:drug-api-import-ndc"
-)
-LABEL_QUEUE_NAME = (
-    os.environ.get("HLTHPRT_ARQ_QUEUE_LABEL") or os.environ.get("ARQ_QUEUE_LABEL") or "arq:queue:drug-api-import-label"
-)
+NDC_QUEUE_NAME = resolve_ndc_queue_name()
+LABEL_QUEUE_NAME = resolve_label_queue_name()
+DRUG_INDICATIONS_JOB_TIMEOUT_SECONDS = 86400
 
 
 class NDC:
     functions = [init_file, control_single_job_start]
     max_jobs = 1
     retry_jobs = False
-    job_timeout = int(os.getenv("HLTHPRT_NDC_JOB_TIMEOUT_SECONDS", "86400"))
+    job_timeout = resolve_ndc_job_timeout_seconds()
     on_startup = startup
     on_shutdown = shutdown
     queue_name = NDC_QUEUE_NAME
@@ -51,9 +56,7 @@ class Labeling:
     max_jobs = 1
     retry_jobs = False
     keep_result = 0
-    job_timeout = int(os.getenv("HLTHPRT_LABEL_JOB_TIMEOUT_SECONDS", "86400"))
-    if not 1 <= job_timeout <= 86400:
-        raise ValueError("Label job timeout must be between one second and one day")
+    job_timeout = resolve_label_job_timeout_seconds()
     on_startup = label_startup
     on_shutdown = label_shutdown
     queue_name = LABEL_QUEUE_NAME
@@ -68,7 +71,7 @@ class DrugIndications:
     on_startup = lambda ctx: init_db(db, asyncio.get_event_loop())
     on_shutdown = lambda ctx: db.disconnect()
     queue_name = "arq:queue:drug-api-import-indications"
-    job_timeout = int(os.environ.get("HLTHPRT_DRUG_INDICATIONS_JOB_TIMEOUT", "86400"))
+    job_timeout = DRUG_INDICATIONS_JOB_TIMEOUT_SECONDS
     redis_settings = redis_settings()
     job_serializer = msgpack.packb
     job_deserializer = lambda b: msgpack.unpackb(b, raw=False)
@@ -82,16 +85,30 @@ def process_group():
 
 
 @click.command(help="Run NDC Import")
-def ndc():
+@click.option("--test", is_flag=True, help="Process a bounded sample of the first NDC partition without publishing.")
+@click.option(
+    "--max-records", type=click.IntRange(min=1), default=None, help="Maximum source records to parse in test mode."
+)
+def ndc(test=False, max_records=None):
     """Run the NDC product/package importer."""
+    if test or max_records is not None:
+        asyncio.run(initiate_product_import(test_mode=test, max_records=max_records))
+        return
     asyncio.run(initiate_product_import())
 
 
 @click.command(help="Run Labeling Data Import")
 @click.option("--reconcile-run", help="Reconcile one managed Label attempt and report its retained stage.")
-def label(reconcile_run=None):
+@click.option("--test", is_flag=True, help="Process a bounded sample of the first label partition without publishing.")
+@click.option(
+    "--max-records", type=click.IntRange(min=1), default=None, help="Maximum source records to parse in test mode."
+)
+def label(reconcile_run=None, test=False, max_records=None):
     """Run the SPL labeling importer."""
     if reconcile_run is None:
+        if test or max_records is not None:
+            asyncio.run(initiate_label_import(test_mode=test, max_records=max_records))
+            return
         asyncio.run(initiate_label_import())
         return
     if not reconcile_run.strip():
@@ -102,9 +119,29 @@ def label(reconcile_run=None):
 @click.command(help="Run drug-condition indication mapping import")
 @click.option("--test", is_flag=True, help="Process a small label sample for a quick smoke run.")
 @click.option("--import-id", help="Override import id/date suffix for table names.")
-def drug_indications(test, import_id):
+@click.option(
+    "--test-limit",
+    type=int,
+    default=DRUG_INDICATIONS_TEST_LIMIT,
+    show_default=True,
+    help="Maximum labels to scan in test mode.",
+)
+@click.option(
+    "--allow-empty",
+    is_flag=True,
+    default=False,
+    help="Allow an empty staged evidence table without failing minimum row validation.",
+)
+def drug_indications(test, import_id, test_limit, allow_empty):
     """Run the drug-condition indication mapping importer."""
-    asyncio.run(initiate_drug_indications_import(test_mode=test, import_id=import_id))
+    asyncio.run(
+        initiate_drug_indications_import(
+            test_mode=test,
+            import_id=import_id,
+            test_limit=test_limit,
+            allow_empty=allow_empty,
+        )
+    )
 
 
 process_group.add_command(ndc)

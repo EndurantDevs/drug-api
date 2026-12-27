@@ -1,9 +1,10 @@
-import os
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine.url import URL
 
 from alembic import context
+from db.config import load_database_settings, resolve_environment
 from db.models import db
 
 # this is the Alembic Config object, which provides
@@ -24,17 +25,24 @@ target_metadata = db
 exclude_tables = [name.strip() for name in config.get_section("alembic:exclude", {}).get("tables", "").split(",")]
 
 
-def get_db_env(key, default=None):
-    value = os.environ.get(key)
-    if value is not None:
-        return value
-    return os.environ.get(f"HLTHPRT_{key}", default)
+db_settings = load_database_settings()
+
+
+def _migration_database_url() -> str:
+    return URL.create(
+        drivername="postgresql+psycopg2",
+        username=db_settings.user,
+        password=db_settings.password,
+        host=db_settings.host,
+        port=db_settings.port,
+        database=db_settings.database,
+    ).render_as_string(hide_password=False)
 
 
 def include_object(object, name, type_, reflected, compare_to):
     if type_ == "table" and name in exclude_tables:
         return False
-    if hasattr(object, "schema") and object.schema != "rx_data":
+    if hasattr(object, "schema") and object.schema != db_settings.schema:
         return False
     else:
         return True
@@ -58,14 +66,7 @@ def run_migrations_offline():
     script output.
 
     """
-    # url = config.get_main_option("sqlalchemy.url")
-    url = "postgresql+psycopg2://{db_user}:{db_password}@{db_host}:{db_port}/{db_database}".format(
-        db_user=get_db_env("DB_USER"),
-        db_password=get_db_env("DB_PASSWORD"),
-        db_host=get_db_env("DB_HOST"),
-        db_database=get_db_env("DB_DATABASE"),
-        db_port=get_db_env("DB_PORT"),
-    )
+    url = _migration_database_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -85,16 +86,11 @@ def run_migrations_online():
 
     """
 
-    url = "postgresql+psycopg2://{db_user}:{db_password}@{db_host}:{db_port}/{db_database}".format(
-        db_user=get_db_env("DB_USER"),
-        db_password=get_db_env("DB_PASSWORD"),
-        db_host=get_db_env("DB_HOST"),
-        db_database=get_db_env("DB_DATABASE"),
-        db_port=get_db_env("DB_PORT"),
-    )
+    url = _migration_database_url()
+    target_schema = db_settings.schema
     config_dict = {
         "sqlalchemy.url": url,
-        "sqlalchemy.connect_args": {"options": "-c search_path=rx_data,public"},
+        "sqlalchemy.connect_args": {"options": f"-c search_path={target_schema},public"},
     }
 
     connectable = engine_from_config(config_dict, prefix="sqlalchemy.", poolclass=pool.NullPool)
@@ -106,15 +102,15 @@ def run_migrations_online():
             target_metadata=target_metadata,
             include_object=include_object,
             include_schemas=True,
-            version_table_schema="rx_data",
+            version_table_schema=target_schema,
             compare_type=True,
             compare_server_default=True,
         )
         with context.begin_transaction():
-            if get_db_env("ENVIRONMENT") == "test":
-                context.execute("create schema if not exists rx_data")
+            if resolve_environment() == "test":
+                context.execute(f"create schema if not exists {target_schema}")
 
-            context.execute("SET search_path TO rx_data,public")
+            context.execute(f"SET search_path TO {target_schema},public")
             context.run_migrations()
 
 

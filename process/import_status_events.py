@@ -3,14 +3,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
 
+from db.config import load_control_settings
+
 ENGINE_NAME = "drug-api"
 TERMINAL_STATUSES = {"succeeded", "failed", "canceled", "cancelled", "dead_letter"}
+STATUS_EVENT_QUEUE_SIZE = 256
+STATUS_EVENT_TIMEOUT_SECONDS = 1.0
+STATUS_EVENT_THROTTLE_SECONDS = 5.0
 logger = logging.getLogger(__name__)
 
 
@@ -39,10 +43,15 @@ def enqueue_status_event(run_payload: dict[str, Any]) -> None:
     if not is_terminal:
         throttle_seconds = _throttle_seconds()
         previous = _publisher_state.last_sent_by_run.get(run_id)
-        if previous is not None and previous[1] == status and previous[2] == phase and now - previous[0] < throttle_seconds:
+        if (
+            previous is not None
+            and previous[1] == status
+            and previous[2] == phase
+            and now - previous[0] < throttle_seconds
+        ):
             return
         _publisher_state.last_sent_by_run[run_id] = (now, status, phase)
-    event_dict = {"engine": ENGINE_NAME, "node_id": os.getenv("HLTHPRT_IMPORT_NODE_ID"), **run_payload}
+    event_dict = {"engine": ENGINE_NAME, "node_id": load_control_settings().import_node_id, **run_payload}
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -73,7 +82,7 @@ async def flush_status_events(timeout_seconds: float = 2.0) -> None:
 
 def _ensure_queue(loop: asyncio.AbstractEventLoop) -> asyncio.Queue[dict[str, Any]]:
     if _publisher_state.queue is None:
-        _publisher_state.queue = asyncio.Queue(maxsize=max(int(os.getenv("HLTHPRT_IMPORT_STATUS_EVENT_QUEUE_SIZE", "256")), 1))
+        _publisher_state.queue = asyncio.Queue(maxsize=STATUS_EVENT_QUEUE_SIZE)
     if _publisher_state.worker is None or _publisher_state.worker.done():
         _publisher_state.worker = loop.create_task(_publisher_worker(_publisher_state.queue))
     return _publisher_state.queue
@@ -110,17 +119,17 @@ def _post_event(event: dict[str, Any]) -> None:
 
 
 def _auth_headers() -> dict[str, str]:
-    token = str(os.getenv("HLTHPRT_IMPORT_CONTROL_TOKEN") or os.getenv("HLTHPRT_CONTROL_API_TOKEN") or "").strip()
+    token = load_control_settings().effective_callback_token
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def _import_control_url() -> str:
-    return str(os.getenv("HLTHPRT_IMPORT_CONTROL_URL") or os.getenv("HP_IMPORT_CONTROL_BASE_URL") or "").strip()
+    return load_control_settings().callback_url
 
 
 def _timeout_seconds() -> float:
-    return max(float(os.getenv("HLTHPRT_IMPORT_STATUS_EVENT_TIMEOUT_SECONDS", "1.0")), 0.1)
+    return STATUS_EVENT_TIMEOUT_SECONDS
 
 
 def _throttle_seconds() -> float:
-    return max(float(os.getenv("HLTHPRT_IMPORT_STATUS_EVENT_THROTTLE_SECONDS", "5.0")), 0.0)
+    return STATUS_EVENT_THROTTLE_SECONDS

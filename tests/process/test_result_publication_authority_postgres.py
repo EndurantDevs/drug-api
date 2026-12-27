@@ -287,6 +287,7 @@ async def test_label_swap_and_authority_commit_or_roll_back_together(monkeypatch
     """Prove authority and table rotation share one PostgreSQL transaction."""
 
     schema = "drug_result_authority_" + uuid4().hex
+    monkeypatch.setenv("HLTHPRT_DB_SCHEMA", schema)
     monkeypatch.setenv("DB_SCHEMA", schema)
     database_url = _database_url()
     sync_engine = create_engine(database_url.set(drivername="postgresql+psycopg2"))
@@ -321,6 +322,7 @@ async def test_dependency_snapshot_uses_one_pool_connection_and_queues_publisher
     """A size-one pool keeps the snapshot live while an exclusive publisher queues."""
 
     schema = "drug_result_authority_" + uuid4().hex
+    monkeypatch.setenv("HLTHPRT_DB_SCHEMA", schema)
     monkeypatch.setenv("DB_SCHEMA", schema)
     database_url = _database_url()
     sync_engine = create_engine(database_url.set(drivername="postgresql+psycopg2"))
@@ -367,6 +369,7 @@ async def test_downgrade_waits_for_writer_then_refuses_committed_evidence(monkey
     """The downgrade fence cannot miss a concurrently committing generation."""
 
     schema = "drug_result_authority_" + uuid4().hex
+    monkeypatch.setenv("HLTHPRT_DB_SCHEMA", schema)
     monkeypatch.setenv("DB_SCHEMA", schema)
     database_url = _database_url()
     sync_engine = create_engine(database_url.set(drivername="postgresql+psycopg2"))

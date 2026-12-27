@@ -120,6 +120,7 @@ def publication_case(monkeypatch):
         "context": {"label_count": 3},
         "label_publication_preimage": _generation_state(11, 2),
     }
+    monkeypatch.delenv("HLTHPRT_DB_SCHEMA", raising=False)
     monkeypatch.setenv("DB_SCHEMA", "sample")
     monkeypatch.setenv("HLTHPRT_IMPORT_NODE_ID", "example-node")
     monkeypatch.setattr(publication, "_current_session_or_none", lambda: None)

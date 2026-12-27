@@ -412,6 +412,7 @@ async def completion_case(monkeypatch):
     schema = "label_completion_" + uuid.uuid4().hex
     run_id = "example-run"
     suffix = "l" + hashlib.sha256(run_id.encode()).hexdigest()[:32]
+    monkeypatch.delenv("HLTHPRT_DB_SCHEMA", raising=False)
     monkeypatch.setenv("DB_SCHEMA", schema)
     monkeypatch.setenv("HLTHPRT_IMPORT_NODE_ID", "example-node")
     monkeypatch.setenv("HLTHPRT_IMPORT_LIVE_PROGRESS_HEARTBEAT_SECONDS", "0")

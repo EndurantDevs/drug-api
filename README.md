@@ -147,9 +147,9 @@ denied when no token is configured. Worker launch defaults to a local process;
 Kubernetes launch requires explicit `HLTHPRT_WORKER_LAUNCHER=kubernetes` and worker
 Job configuration.
 
-Import progress callbacks are disabled when `HLTHPRT_IMPORT_CONTROL_URL` and
-`HP_IMPORT_CONTROL_BASE_URL` are unset. An explicitly configured URL receives
-best-effort run status events. No managed HealthPorta service is required.
+Import progress callbacks are disabled when `HLTHPRT_IMPORT_CONTROL_URL` is
+unset. An explicitly configured URL receives best-effort run status events. No
+managed HealthPorta service is required.
 
 ## Operational Notes
 - NDC import publishes `product` and `package` together.

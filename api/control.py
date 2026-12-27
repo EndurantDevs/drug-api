@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hmac
-import os
 
 from sanic import Blueprint, response
 from sanic.exceptions import BadRequest, NotFound, SanicException
@@ -16,6 +15,7 @@ from api.control_imports import (
     retry_import_run,
 )
 from api.control_workers import ensure_worker_request, worker_registry
+from db.config import load_control_settings
 
 blueprint = Blueprint("control", url_prefix="/control/v1")
 
@@ -30,7 +30,7 @@ async def control_error(request, exc):
 
 
 def _require_control_auth(request):
-    expected = str(os.getenv("HLTHPRT_CONTROL_API_TOKEN") or "").strip()
+    expected = load_control_settings().control_api_token
     if not expected:
         return _auth_error("control API token is required")
     headers = getattr(request, "headers", {}) or {}

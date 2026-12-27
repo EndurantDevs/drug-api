@@ -2,7 +2,6 @@ import asyncio
 import datetime
 import hashlib
 import logging
-import os
 import uuid
 from json import dumps, loads
 from types import SimpleNamespace
@@ -13,6 +12,12 @@ from dateutil.parser import parse as parse_date
 from sqlalchemy import text
 from sqlalchemy.inspection import inspect
 
+from db.config import (
+    resolve_db_schema,
+    resolve_label_queue_name,
+    resolve_main_rx_json_url,
+    resolve_save_per_pack,
+)
 from db.connection import init_db
 from db.models import Label, db
 from process.control_lifecycle import (
@@ -37,9 +42,8 @@ from process.result_publication_authority import require_label_ordinary_publicat
 
 logger = logging.getLogger(__name__)
 
-LABEL_QUEUE_NAME = (
-    os.environ.get("HLTHPRT_ARQ_QUEUE_LABEL") or os.environ.get("ARQ_QUEUE_LABEL") or "arq:queue:drug-api-import-label"
-)
+LABEL_QUEUE_NAME = resolve_label_queue_name()
+DEFAULT_TEST_MAX_RECORDS = 5000
 LABEL_DOWNLOAD_SPEC = PartitionDownloadSpec(
     importer="label",
     model="label",
@@ -182,7 +186,9 @@ async def init_label_file(ctx, task=None):
         "context": {"start": datetime.datetime.now(), "run": 0, "label_count": 0, "control_run_id": run_id},
     }
     try:
-        await _acquire_label_source(import_context_dict, task)
+        saved_count = await _acquire_label_source(import_context_dict, task)
+        if import_context_dict.get("test_mode"):
+            return await _complete_label_sample(import_context_dict, saved_count)
         return await _label_shutdown_impl(import_context_dict)
     except BaseException as exc:
         if import_context_dict.get("label_stage_oid"):
@@ -209,9 +215,42 @@ async def init_label_file(ctx, task=None):
         raise
 
 
+async def _complete_label_sample(ctx, saved_count):
+    """Validate a bounded sample stage without switching the live serving label table."""
+    expected = ctx["context"]["label_count"]
+    if type(expected) is not int or expected <= 0 or saved_count != expected:
+        raise ValueError("Imported Label sample count does not match the bounded source sample")
+    receipt_dict = {
+        "format": "label-sample-v1",
+        "run_id": ctx.get("control_run_id"),
+        "attempt_id": ctx["import_date"],
+        "schema": ctx["db_schema"],
+        "source_label_count": expected,
+        "imported_label_count": saved_count,
+        "published": False,
+    }
+    if receipt_dict["run_id"]:
+        await mark_control_run(
+            receipt_dict["run_id"],
+            status="succeeded",
+            phase_detail="label sample validated",
+            progress_message="sample validated",
+            metrics={"label_sample": receipt_dict},
+            progress={
+                "unit": "records",
+                "total": saved_count,
+                "done": saved_count,
+                "pct": 100,
+                "message": "sample validated",
+                "phase": "label sample validated",
+            },
+        )
+    return receipt_dict
+
+
 async def _download_label_manifest():
     """Download and validate the complete Label partition census."""
-    response_content = await download_it(os.environ["HLTHPRT_MAIN_RX_JSON_URL"])
+    response_content = await download_it(resolve_main_rx_json_url())
     response_content.raise_for_status()
     manifest_dict = loads(response_content.content)
     manifest = manifest_dict["results"]["drug"]["label"]
@@ -299,38 +338,42 @@ async def _prepare_label_stage(ctx, db_schema, partition_count):
 
 async def _acquire_label_source(ctx, task):
     """Acquire every selected partition into one new stage before publication."""
-    test_mode = bool(task.get("test_mode") or task.get("test"))
-    max_records = int(task.get("max_records") or os.environ.get("HLTHPRT_DRUG_IMPORT_TEST_MAX_RECORDS") or 5000)
-    if max_records <= 0 or not 1 <= int(os.getenv("SAVE_PER_PACK", "100")) <= 1000:
+    is_test_mode = bool(task.get("test_mode") or task.get("test"))
+    max_records = int(task.get("max_records") or DEFAULT_TEST_MAX_RECORDS)
+    if max_records <= 0 or not 1 <= resolve_save_per_pack() <= 1000:
         raise ValueError("Label sample and batch sizes must be positive, with batches at most 1000")
     manifest = await _download_label_manifest()
     partitions = manifest["partitions"]
     total = manifest["total_records"]
-    if test_mode:
+    if is_test_mode:
         partitions = partitions[:1]
         ctx["context"]["label_count"] = min(max_records, partitions[0]["records"])
     else:
         ctx["context"]["label_count"] = total
-    db_schema = schema_name(os.getenv("DB_SCHEMA") or "rx_data")
+    db_schema = schema_name(resolve_db_schema())
+    ctx["test_mode"] = is_test_mode
+    ctx["db_schema"] = db_schema
     control_run_id = await _prepare_label_stage(ctx, db_schema, len(partitions))
     print(f"Going to import {ctx['context']['label_count']} rows")
+    saved_total = 0
     for partition_index, part in enumerate(partitions, start=1):
         partition_task_dict = {
             "what": "label",
             "file": part["file"],
             "run_id": control_run_id,
             "partition_records": min(max_records, int(part.get("records") or max_records))
-            if test_mode
+            if is_test_mode
             else int(part.get("records") or 0),
             "partition_index": partition_index,
             "partition_count": len(partitions),
         }
-        if test_mode:
+        if is_test_mode:
             partition_task_dict["max_records"] = max_records
-        await download_label_content(ctx, partition_task_dict)
+        saved_total += await download_label_content(ctx, partition_task_dict)
+    return saved_total
 
 
-async def main():
+async def main(test_mode=False, max_records=None):
     """Enqueue the default label import manifest task."""
     redis = await create_pool(
         redis_settings(),
@@ -338,6 +381,12 @@ async def main():
         job_serializer=msgpack.packb,
         job_deserializer=lambda b: msgpack.unpackb(b, raw=False),
     )
+    if test_mode or max_records is not None:
+        task_dict = {"test_mode": bool(test_mode)}
+        if max_records is not None:
+            task_dict["max_records"] = max_records
+        await redis.enqueue_job("init_label_file", task_dict)
+        return
     await redis.enqueue_job("init_label_file")
 
 

@@ -1,10 +1,10 @@
 """Canonical product/package declarations for application and archive runtimes."""
 
-import os
-
 from sqlalchemy import DATE, JSON, TEXT, BigInteger, Boolean, Column, String
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase
+
+from db.config import resolve_db_schema
 
 
 class NdcMetadataBase(DeclarativeBase):
@@ -13,7 +13,7 @@ class NdcMetadataBase(DeclarativeBase):
 
 class Product(NdcMetadataBase):
     __tablename__ = "product"
-    __table_args__ = ({"schema": os.getenv("DB_SCHEMA") or "rx_data", "extend_existing": True},)
+    __table_args__ = ({"schema": resolve_db_schema(), "extend_existing": True},)
     product_ndc = Column(String)
     generic_name = Column(String)
     labeler_name = Column(String)
@@ -63,7 +63,7 @@ class Product(NdcMetadataBase):
 
 class Package(NdcMetadataBase):
     __tablename__ = "package"
-    __table_args__ = ({"schema": os.getenv("DB_SCHEMA") or "rx_data", "extend_existing": True},)
+    __table_args__ = ({"schema": resolve_db_schema(), "extend_existing": True},)
     package_ndc = Column(String, primary_key=True)
     ndc11 = Column(String)
     product_ndc = Column(String)

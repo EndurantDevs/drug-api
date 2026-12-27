@@ -1,4 +1,3 @@
-import os
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
@@ -10,6 +9,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY
 
+from db.config import resolve_db_schema
 from db.connection import db
 from db.json_mixin import JSONOutputMixin
 
@@ -77,7 +77,7 @@ class Label(db.Model, JSONOutputMixin):
 
 class DrugConditionEvidence(db.Model, JSONOutputMixin):
     __tablename__ = "drug_condition_evidence"
-    __table_args__ = ({"schema": os.getenv("DB_SCHEMA") or "rx_data", "extend_existing": True},)
+    __table_args__ = ({"schema": resolve_db_schema(), "extend_existing": True},)
     evidence_id = Column(String, primary_key=True)
     set_id = Column(String)
     label_id = Column(String)

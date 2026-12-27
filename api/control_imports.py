@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import os
 import uuid
 from typing import Any
 
@@ -13,6 +12,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from api.control_run_store import insert_import_run, update_import_run_after_enqueue
+from db.config import (
+    load_control_settings,
+    resolve_db_schema,
+    resolve_label_queue_name,
+    resolve_ndc_queue_name,
+)
 from db.models import db
 from process.import_status_events import enqueue_status_event
 from process.label_publish import label_publication_protocol
@@ -26,12 +31,8 @@ from process.redis_config import redis_dsn, redis_settings
 
 ENGINE_NAME = "drug-api"
 ACTIVE_STATUSES = {"queued", "starting", "running", "finalizing", "canceling"}
-NDC_QUEUE_NAME = (
-    os.environ.get("HLTHPRT_ARQ_QUEUE_NDC") or os.environ.get("ARQ_QUEUE_NDC") or "arq:queue:drug-api-import-ndc"
-)
-LABEL_QUEUE_NAME = (
-    os.environ.get("HLTHPRT_ARQ_QUEUE_LABEL") or os.environ.get("ARQ_QUEUE_LABEL") or "arq:queue:drug-api-import-label"
-)
+NDC_QUEUE_NAME = resolve_ndc_queue_name()
+LABEL_QUEUE_NAME = resolve_label_queue_name()
 
 _IMPORTERS: dict[str, dict[str, Any]] = {
     "ndc": {
@@ -67,7 +68,7 @@ def utc_now() -> datetime.datetime:
 
 
 def _schema() -> str:
-    return os.getenv("DB_SCHEMA") or "rx_data"
+    return resolve_db_schema()
 
 
 async def ensure_import_run_table() -> None:
@@ -131,60 +132,64 @@ def importer_registry() -> list[dict[str, Any]]:
 
 
 def _params_schema(name: str) -> list[dict[str, Any]]:
+    """Return the parameter descriptors accepted by one importer."""
     if name in {"ndc", "label"}:
         return [
-            {
-                "name": "test",
-                "opts": ["--test"],
-                "required": False,
-                "multiple": False,
-                "is_flag": True,
-                "type": "boolean",
-                "default": False,
-                "help": "Process the first FDA partition with a bounded row sample.",
-            },
-            {
-                "name": "max_records",
-                "opts": ["--max-records"],
-                "required": False,
-                "multiple": False,
-                "is_flag": False,
-                "type": "integer",
-                "default": 5000,
-                "help": "Maximum records to parse in test mode.",
-            },
+            _param_spec(
+                "test",
+                "--test",
+                "boolean",
+                False,
+                "Process the first FDA partition with a bounded row sample.",
+                is_flag=True,
+            ),
+            _param_spec("max_records", "--max-records", "integer", 5000, "Maximum records to parse in test mode."),
         ]
     if name != "drug-indications":
         return []
     return [
-        {
-            "name": "test",
-            "opts": ["--test"],
-            "required": False,
-            "multiple": False,
-            "is_flag": True,
-            "type": "boolean",
-            "default": False,
-            "help": "Process a small label sample for a quick smoke run.",
-        },
-        {
-            "name": "import_id",
-            "opts": ["--import-id"],
-            "required": False,
-            "multiple": False,
-            "is_flag": False,
-            "type": "text",
-            "default": None,
-            "help": "Override import id/date suffix for table names.",
-        },
+        _param_spec(
+            "test", "--test", "boolean", False, "Process a small label sample for a quick smoke run.", is_flag=True
+        ),
+        _param_spec("import_id", "--import-id", "text", None, "Override import id/date suffix for table names."),
+        _param_spec("test_limit", "--test-limit", "integer", 5000, "Maximum labels to scan in test mode."),
+        _param_spec(
+            "allow_empty",
+            "--allow-empty",
+            "boolean",
+            False,
+            "Allow an empty staged evidence table without failing row-count validation.",
+            is_flag=True,
+        ),
     ]
+
+
+def _param_spec(
+    name: str,
+    opt: str,
+    param_type: str,
+    default: Any,
+    help_text: str,
+    *,
+    is_flag: bool = False,
+) -> dict[str, Any]:
+    return {
+        "name": name,
+        "opts": [opt],
+        "required": False,
+        "multiple": False,
+        "is_flag": is_flag,
+        "type": param_type,
+        "default": default,
+        "help": help_text,
+    }
 
 
 def node_health() -> dict[str, Any]:
     """Return runtime health, queue depth, and local worker status."""
     return {
         "engine": ENGINE_NAME,
-        "node_id": os.getenv("HLTHPRT_IMPORT_NODE_ID"),
+        "node_id": load_control_settings().import_node_id,
         "status": "ok",
         "time": utc_now().isoformat(),
         "features": {
@@ -275,7 +280,7 @@ def _run_record_from_request(
     idempotency_key: str | None,
     now: datetime.datetime,
 ) -> dict[str, Any]:
-    node_id = os.getenv("HLTHPRT_IMPORT_NODE_ID")
+    node_id = load_control_settings().import_node_id
     metrics_dict = {}
     if importer == "label":
         metrics_dict["label_publication_protocol"] = label_publication_protocol(run_id, _schema(), node_id)

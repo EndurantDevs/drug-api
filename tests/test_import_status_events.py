@@ -10,7 +10,6 @@ from process import import_status_events, live_progress
 
 def test_status_event_noops_without_callback_url(monkeypatch):
     monkeypatch.delenv("HLTHPRT_IMPORT_CONTROL_URL", raising=False)
-    monkeypatch.delenv("HP_IMPORT_CONTROL_BASE_URL", raising=False)
 
     import_status_events.enqueue_status_event({"run_id": "run_1", "status": "running"})
 
