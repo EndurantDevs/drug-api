@@ -7,7 +7,6 @@ import contextvars
 import datetime as dt
 import json
 import math
-import os
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
@@ -15,20 +14,13 @@ from urllib.parse import urlsplit
 
 import redis
 
+from db.config import load_live_progress_settings
 from process.import_status_events import TERMINAL_STATUSES, enqueue_status_event
+from process.redis_config import redis_dsn
 
-IMPORT_LIVE_PROGRESS_TTL_SECONDS = int(
-    os.getenv(
-        "HLTHPRT_IMPORT_LIVE_PROGRESS_TTL_SECONDS",
-        os.getenv("HLTHPRT_PTG_LIVE_PROGRESS_TTL_SECONDS", str(2 * 24 * 60 * 60)),
-    )
-)
-IMPORT_LIVE_PROGRESS_STALE_SECONDS = int(
-    os.getenv(
-        "HLTHPRT_IMPORT_LIVE_PROGRESS_STALE_SECONDS",
-        os.getenv("HLTHPRT_PTG_LIVE_PROGRESS_STALE_SECONDS", "90"),
-    )
-)
+_LIVE_PROGRESS_SETTINGS = load_live_progress_settings()
+IMPORT_LIVE_PROGRESS_TTL_SECONDS = _LIVE_PROGRESS_SETTINGS.ttl_seconds
+IMPORT_LIVE_PROGRESS_STALE_SECONDS = _LIVE_PROGRESS_SETTINGS.stale_seconds
 
 _context: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar("import_live_progress_context", default={})
 
@@ -225,8 +217,9 @@ def estimate_payload_from_live(live: dict[str, Any]) -> dict[str, Any]:
 
 def _redis() -> redis.Redis:
     if _live_progress_state.redis_client is None:
-        dsn = os.getenv("HLTHPRT_REDIS_ADDRESS") or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379/0"
-        _live_progress_state.redis_client = redis.Redis.from_url(dsn, socket_connect_timeout=1.0, socket_timeout=1.0)
+        _live_progress_state.redis_client = redis.Redis.from_url(
+            redis_dsn(), socket_connect_timeout=1.0, socket_timeout=1.0
+        )
     return _live_progress_state.redis_client
 
 

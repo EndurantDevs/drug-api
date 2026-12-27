@@ -1,7 +1,6 @@
 #!/usr/bin/env python
 import asyncio
 import logging.config
-import os
 from pathlib import Path
 
 import click
@@ -12,9 +11,11 @@ from asyncpg.connection import ServerCapabilities
 from dotenv import load_dotenv
 from sanic import Sanic
 
+from db.config import enable_db_echo, resolve_log_cfg
+
 env_path = Path(__file__).absolute().parent / ".env"
 load_dotenv(dotenv_path=env_path)
-with open(os.environ["HLTHPRT_LOG_CFG"], encoding="utf-8") as fobj:
+with open(resolve_log_cfg(), encoding="utf-8") as fobj:
     logging.config.dictConfig(yaml.safe_load(fobj))
 
 from api import init_api
@@ -51,9 +52,9 @@ def start(host, port, workers, debug, accesslog):
     )
 
     if debug:
-        os.environ["HLTHPRT_DB_ECHO"] = "True"
+        enable_db_echo()
 
-    with open(api.config["LOG_CFG"]) as fobj:
+    with open(api.config.get("LOG_CFG") or resolve_log_cfg(), encoding="utf-8") as fobj:
         logging.config.dictConfig(yaml.safe_load(fobj))
     api.run(host=host, port=port, workers=workers, debug=debug, dev=debug, access_log=accesslog)
 

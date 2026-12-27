@@ -1,12 +1,12 @@
 import asyncio
 import datetime
 import hashlib
-import os
 import re
 from collections import defaultdict
 
 import asyncpg
 
+from db.config import load_clinical_database_settings, resolve_db_schema
 from db.connection import init_db
 from db.models import DrugConditionEvidence, Label, Product, db
 from process.control_lifecycle import mark_control_run
@@ -28,42 +28,35 @@ NLM_ATTRIBUTION = (
 )
 
 
+DRUG_INDICATIONS_BATCH_SIZE = 1000
+DRUG_INDICATIONS_MIN_ROWS = 100
+DRUG_INDICATIONS_TEST_LIMIT = 5000
+
+
 def _schema():
-    return os.getenv('DB_SCHEMA') or 'rx_data'
+    return resolve_db_schema()
 
 
 def _import_date(raw=None):
-    raw = raw or os.getenv('HLTHPRT_DRUG_INDICATIONS_IMPORT_ID')
     if raw:
-        cleaned = ''.join(ch for ch in str(raw) if ch.isalnum())
+        cleaned = "".join(ch for ch in str(raw) if ch.isalnum())
         if cleaned:
             return cleaned[:32]
-    return datetime.datetime.utcnow().strftime('%Y%m%d')
+    return datetime.datetime.utcnow().strftime("%Y%m%d")
 
 
 def _clinical_schema():
-    return os.getenv('HLTHPRT_CLINICAL_DB_SCHEMA') or 'mrf'
+    return load_clinical_database_settings().schema
 
 
 def _clinical_connection_kwargs():
-    return {
-        'host': os.getenv('HLTHPRT_CLINICAL_DB_HOST') or os.getenv('HLTHPRT_DB_HOST') or '127.0.0.1',
-        'port': int(os.getenv('HLTHPRT_CLINICAL_DB_PORT') or '5440'),
-        'user': os.getenv('HLTHPRT_CLINICAL_DB_USER') or os.getenv('HLTHPRT_DB_USER') or 'postgres',
-        'password': os.getenv('HLTHPRT_CLINICAL_DB_PASSWORD') or os.getenv('HLTHPRT_DB_PASSWORD') or '',
-        'database': (
-            os.getenv('HLTHPRT_CLINICAL_DB_DATABASE')
-            or os.getenv('HLTHPRT_DB_DATABASE')
-            or os.getenv('DB_NAME')
-            or 'healthporta'
-        ),
-    }
+    return load_clinical_database_settings().connection_kwargs()
 
 
 def _text_excerpt(text, needle):
-    clean = re.sub(r'\s+', ' ', str(text or '')).strip()
+    clean = re.sub(r"\s+", " ", str(text or "")).strip()
     if not clean:
-        return ''
+        return ""
     idx = clean.lower().find(needle.lower())
     if idx < 0:
         return clean[:500]
@@ -73,13 +66,13 @@ def _text_excerpt(text, needle):
 
 
 def _hash_id(*parts):
-    payload = '|'.join(str(part or '') for part in parts)
-    return hashlib.sha1(payload.encode('utf-8')).hexdigest()
+    payload = "|".join(str(part or "") for part in parts)
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
 def _label_ndcs(label):
-    product_ndcs = list(getattr(label, 'product_ndc', None) or [])
-    package_ndcs = list(getattr(label, 'package_ndc', None) or [])
+    product_ndcs = list(getattr(label, "product_ndc", None) or [])
+    package_ndcs = list(getattr(label, "package_ndc", None) or [])
     return product_ndcs, package_ndcs
 
 
@@ -91,7 +84,7 @@ def _rxnorm_ids_for_label(product_ndc, rxnorm_by_product):
 
 
 def _normalize_term(term):
-    return re.sub(r'\s+', ' ', str(term or '').strip().lower())
+    return re.sub(r"\s+", " ", str(term or "").strip().lower())
 
 
 def _is_term_match(text_lower, term):
@@ -144,7 +137,7 @@ async def _read_clinical_rows(connection, schema):
     return relationship_rows, term_rows, clinical_dependency
 
 
-async def _fetch_clinical_rows(test_mode=False):
+async def _fetch_clinical_rows(test_mode=False, *, allow_empty=False):
     schema = schema_name(_clinical_schema())
     try:
         connection = await asyncpg.connect(**_clinical_connection_kwargs())
@@ -153,89 +146,93 @@ async def _fetch_clinical_rows(test_mode=False):
         finally:
             await connection.close()
     except Exception as exc:
-        should_allow_empty = os.getenv('HLTHPRT_DRUG_INDICATIONS_ALLOW_EMPTY', '').lower() in {'1', 'true', 'yes'}
-        if test_mode or should_allow_empty:
+        if test_mode or allow_empty:
             print(f"Clinical terminology lookup skipped: {exc}")
             return [], [], None
         raise RuntimeError(f"Clinical terminology lookup failed: {exc}") from exc
 
 
-async def _load_official_condition_context(test_mode=False):
-    relationship_rows, term_rows, clinical_dependency = await _fetch_clinical_rows(test_mode=test_mode)
+async def _load_official_condition_context(test_mode=False, *, allow_empty=False):
+    if allow_empty:
+        relationship_rows, term_rows, clinical_dependency = await _fetch_clinical_rows(
+            test_mode=test_mode, allow_empty=True
+        )
+    else:
+        relationship_rows, term_rows, clinical_dependency = await _fetch_clinical_rows(test_mode=test_mode)
     terms_by_condition = defaultdict(list)
     for row in term_rows:
-        term = _normalize_term(row['term'])
+        term = _normalize_term(row["term"])
         if term:
-            terms_by_condition[(row['condition_system'], row['condition_code'])].append(
-                {'term': term, 'term_type': row['term_type']}
+            terms_by_condition[(row["condition_system"], row["condition_code"])].append(
+                {"term": term, "term_type": row["term_type"]}
             )
 
     relationships_by_rxnorm = defaultdict(list)
     for row in relationship_rows:
-        key = (row['condition_system'], row['condition_code'])
-        relationships_by_rxnorm[str(row['rxcui'])].append(
+        key = (row["condition_system"], row["condition_code"])
+        relationships_by_rxnorm[str(row["rxcui"])].append(
             {
-                'condition_system': row['condition_system'],
-                'condition_code': row['condition_code'],
-                'relationship': row['relationship'],
-                'source_attribution': row['source_attribution'] or NLM_ATTRIBUTION,
-                'terms': terms_by_condition.get(key, []),
+                "condition_system": row["condition_system"],
+                "condition_code": row["condition_code"],
+                "relationship": row["relationship"],
+                "source_attribution": row["source_attribution"] or NLM_ATTRIBUTION,
+                "terms": terms_by_condition.get(key, []),
             }
         )
     return relationships_by_rxnorm, clinical_dependency
 
 
 def _official_matches(label, rxnorm_by_product, relationships_by_rxnorm):
-    text = getattr(label, 'indications_and_usage', None) or ''
-    text_lower = re.sub(r'\s+', ' ', text.lower())
+    text = getattr(label, "indications_and_usage", None) or ""
+    text_lower = re.sub(r"\s+", " ", text.lower())
     product_ndc, package_ndc = _label_ndcs(label)
     rxnorm_ids = _rxnorm_ids_for_label(product_ndc, rxnorm_by_product)
     now = datetime.datetime.utcnow()
     emitted_keys_set = set()
     for rxcui in rxnorm_ids:
         for condition_context in relationships_by_rxnorm.get(str(rxcui), []):
-            base_key = (rxcui, condition_context['condition_system'], condition_context['condition_code'])
+            base_key = (rxcui, condition_context["condition_system"], condition_context["condition_code"])
             if base_key not in emitted_keys_set:
                 emitted_keys_set.add(base_key)
-                evidence_id = _hash_id(getattr(label, 'set_id', None), getattr(label, 'id', None), *base_key)
+                evidence_id = _hash_id(getattr(label, "set_id", None), getattr(label, "id", None), *base_key)
                 yield {
-                    'evidence_id': evidence_id,
-                    'set_id': getattr(label, 'set_id', None),
-                    'label_id': getattr(label, 'id', None),
-                    'product_ndc': product_ndc,
-                    'package_ndc': package_ndc,
-                    'rxnorm_ids': rxnorm_ids,
-                    'condition_system': condition_context['condition_system'],
-                    'condition_code': condition_context['condition_code'],
-                    'evidence_text': f"RxNorm {rxcui} {condition_context['relationship']} {condition_context['condition_system']}:{condition_context['condition_code']} via clinical terminology relationship.",
-                    'evidence_source': 'clinical_rxnorm_relationship',
-                    'confidence': 0.85,
-                    'source_attribution': condition_context['source_attribution'],
-                    'imported_at': now,
+                    "evidence_id": evidence_id,
+                    "set_id": getattr(label, "set_id", None),
+                    "label_id": getattr(label, "id", None),
+                    "product_ndc": product_ndc,
+                    "package_ndc": package_ndc,
+                    "rxnorm_ids": rxnorm_ids,
+                    "condition_system": condition_context["condition_system"],
+                    "condition_code": condition_context["condition_code"],
+                    "evidence_text": f"RxNorm {rxcui} {condition_context['relationship']} {condition_context['condition_system']}:{condition_context['condition_code']} via clinical terminology relationship.",
+                    "evidence_source": "clinical_rxnorm_relationship",
+                    "confidence": 0.85,
+                    "source_attribution": condition_context["source_attribution"],
+                    "imported_at": now,
                 }
-            for term in condition_context['terms']:
-                matched_term = term['term']
+            for term in condition_context["terms"]:
+                matched_term = term["term"]
                 if not _is_term_match(text_lower, matched_term):
                     continue
                 term_key = (*base_key, matched_term)
                 if term_key in emitted_keys_set:
                     continue
                 emitted_keys_set.add(term_key)
-                evidence_id = _hash_id(getattr(label, 'set_id', None), getattr(label, 'id', None), *term_key)
+                evidence_id = _hash_id(getattr(label, "set_id", None), getattr(label, "id", None), *term_key)
                 yield {
-                    'evidence_id': evidence_id,
-                    'set_id': getattr(label, 'set_id', None),
-                    'label_id': getattr(label, 'id', None),
-                    'product_ndc': product_ndc,
-                    'package_ndc': package_ndc,
-                    'rxnorm_ids': rxnorm_ids,
-                    'condition_system': condition_context['condition_system'],
-                    'condition_code': condition_context['condition_code'],
-                    'evidence_text': _text_excerpt(text, matched_term),
-                    'evidence_source': 'clinical_synonym_label_match',
-                    'confidence': 0.9 if term['term_type'] == 'preferred' else 0.8,
-                    'source_attribution': condition_context['source_attribution'],
-                    'imported_at': now,
+                    "evidence_id": evidence_id,
+                    "set_id": getattr(label, "set_id", None),
+                    "label_id": getattr(label, "id", None),
+                    "product_ndc": product_ndc,
+                    "package_ndc": package_ndc,
+                    "rxnorm_ids": rxnorm_ids,
+                    "condition_system": condition_context["condition_system"],
+                    "condition_code": condition_context["condition_code"],
+                    "evidence_text": _text_excerpt(text, matched_term),
+                    "evidence_source": "clinical_synonym_label_match",
+                    "confidence": 0.9 if term["term_type"] == "preferred" else 0.8,
+                    "source_attribution": condition_context["source_attribution"],
+                    "imported_at": now,
                 }
 
 
@@ -269,11 +266,11 @@ async def _publish(schema, import_date, consumed_dependencies):
     )
 
     for prefix in [
-        'idx_drug_condition_evidence_id',
-        'idx_drug_condition_evidence_set_id',
-        'idx_drug_condition_evidence_condition',
-        'idx_drug_condition_evidence_product_ndc',
-        'idx_drug_condition_evidence_rxnorm',
+        "idx_drug_condition_evidence_id",
+        "idx_drug_condition_evidence_set_id",
+        "idx_drug_condition_evidence_condition",
+        "idx_drug_condition_evidence_product_ndc",
+        "idx_drug_condition_evidence_rxnorm",
     ]:
         await db.status(f"ALTER INDEX IF EXISTS {schema}.{prefix}_{import_date} RENAME TO {prefix};")
     await publish_local_result_generation(
@@ -284,13 +281,21 @@ async def _publish(schema, import_date, consumed_dependencies):
     )
 
 
-async def _build_evidence_stage(evidence_cls, schema, import_date, batch_size, test_limit, test_mode, run_id):
+async def _build_evidence_stage(
+    evidence_cls, schema, import_date, batch_size, test_limit, test_mode, run_id, *, allow_empty=False
+):
     async with db.transaction():
         label_dependency, ndc_dependency = await local_indication_dependencies(db, schema)
-        relationships_by_rxnorm, clinical_dependency = await _load_official_condition_context(test_mode=test_mode)
+        if allow_empty:
+            relationships_by_rxnorm, clinical_dependency = await _load_official_condition_context(
+                test_mode=test_mode, allow_empty=True
+            )
+        else:
+            relationships_by_rxnorm, clinical_dependency = await _load_official_condition_context(test_mode=test_mode)
         consumed_dependencies = (
             indication_dependencies(label_dependency, ndc_dependency, clinical_dependency)
-            if clinical_dependency is not None else None
+            if clinical_dependency is not None
+            else None
         )
         should_publish_stage = _should_publish_stage(test_mode)
         if should_publish_stage and consumed_dependencies is None:
@@ -307,28 +312,43 @@ async def _build_evidence_stage(evidence_cls, schema, import_date, batch_size, t
         )
         await _create_indexes(schema, evidence_cls, import_date)
         evidence_count = await db.select(db.func.count(evidence_cls.evidence_id)).scalar()
-        min_rows = int(os.getenv('HLTHPRT_DRUG_INDICATIONS_MIN_ROWS', '0' if test_mode else '100'))
-        should_allow_empty = os.getenv('HLTHPRT_DRUG_INDICATIONS_ALLOW_EMPTY', '').lower() in {'1', 'true', 'yes'}
-        if evidence_count < min_rows and not should_allow_empty:
+        min_rows = 0 if test_mode else DRUG_INDICATIONS_MIN_ROWS
+        if evidence_count < min_rows and not allow_empty:
             raise RuntimeError(f"Drug indication stage has {evidence_count} rows, below minimum {min_rows}.")
         if should_publish_stage:
             await _publish(schema, import_date, consumed_dependencies)
     return scanned, matched, evidence_count, consumed_dependencies, should_publish_stage
 
 
-async def import_drug_indications(test_mode=False, import_id=None, run_id=None):
+async def import_drug_indications(
+    test_mode=False,
+    import_id=None,
+    run_id=None,
+    *,
+    batch_size=DRUG_INDICATIONS_BATCH_SIZE,
+    test_limit=DRUG_INDICATIONS_TEST_LIMIT,
+    allow_empty=False,
+    publish_test_mode=False,
+):
     """Build and optionally publish drug-condition evidence from labels."""
+    if batch_size <= 0 or test_limit <= 0:
+        raise ValueError("Drug indications batch size and test limit must be positive")
+    _should_publish_stage(bool(test_mode), publish_test_mode=bool(publish_test_mode))
     start = datetime.datetime.now()
     import_date = _import_date(import_id)
     schema = _schema()
-    batch_size = int(os.getenv('HLTHPRT_DRUG_INDICATIONS_BATCH_SIZE', '1000'))
-    test_limit = int(os.getenv('HLTHPRT_DRUG_INDICATIONS_TEST_LIMIT', '5000'))
     await mark_control_run(
         run_id,
         status="running",
         phase_detail="drug indications scanning labels",
         progress_message="scanning labels",
-        progress={"unit": "labels", "done": 0, "total": test_limit if test_mode else None, "pct": 0, "message": "scanning labels"},
+        progress={
+            "unit": "labels",
+            "done": 0,
+            "total": test_limit if test_mode else None,
+            "pct": 0,
+            "message": "scanning labels",
+        },
     )
 
     await db.status(f"CREATE SCHEMA IF NOT EXISTS {schema};")
@@ -336,17 +356,17 @@ async def import_drug_indications(test_mode=False, import_id=None, run_id=None):
     await db.status(f"DROP TABLE IF EXISTS {schema}.{evidence_cls.__tablename__};")
     await db.create_table(evidence_cls.__table__)
     scanned, matched, evidence_count, consumed_dependencies, should_publish_stage = await _build_evidence_stage(
-        evidence_cls, schema, import_date, batch_size, test_limit, test_mode, run_id
+        evidence_cls, schema, import_date, batch_size, test_limit, test_mode, run_id, allow_empty=bool(allow_empty)
     )
 
     result_dict = {
-        'import_id': import_date,
-        'stage_table': evidence_cls.__tablename__,
-        'published': should_publish_stage,
-        'labels_scanned': scanned,
-        'condition_evidence_rows': evidence_count,
-        'matched_labels': matched,
-        'test_mode': bool(test_mode),
+        "import_id": import_date,
+        "stage_table": evidence_cls.__tablename__,
+        "published": should_publish_stage,
+        "labels_scanned": scanned,
+        "condition_evidence_rows": evidence_count,
+        "matched_labels": matched,
+        "test_mode": bool(test_mode),
     }
     print(f"Drug indications import done: {result_dict}")
     print_time_info(start)
@@ -357,8 +377,8 @@ async def _rxnorm_ids_by_product() -> dict[str, list[str]]:
     rxnorm_ids_by_product: dict[str, list[str]] = {}
     async with db.transaction():
         async for product in Product.query.iterate():
-            if getattr(product, 'product_ndc', None):
-                rxnorm_ids_by_product[product.product_ndc] = list(getattr(product, 'rxnorm_ids', None) or [])
+            if getattr(product, "product_ndc", None):
+                rxnorm_ids_by_product[product.product_ndc] = list(getattr(product, "rxnorm_ids", None) or [])
     return rxnorm_ids_by_product
 
 
@@ -404,16 +424,30 @@ def _enqueue_scan_progress(run_id, scanned: int, matched: int, test_limit: int, 
     )
 
 
-def _should_publish_stage(test_mode: bool) -> bool:
-    should_publish_test_mode = os.getenv('HLTHPRT_DRUG_INDICATIONS_PUBLISH_TEST_MODE', '').lower() in {'1', 'true', 'yes'}
-    return not test_mode or should_publish_test_mode
+def _should_publish_stage(test_mode: bool, *, publish_test_mode: bool = False) -> bool:
+    if test_mode and publish_test_mode:
+        raise ValueError("Truncated drug-indications test runs cannot publish to live tables")
+    return not test_mode
 
 
-async def main(test_mode=False, import_id=None):
+async def main(
+    test_mode=False,
+    import_id=None,
+    *,
+    batch_size=DRUG_INDICATIONS_BATCH_SIZE,
+    test_limit=DRUG_INDICATIONS_TEST_LIMIT,
+    allow_empty=False,
+):
     """Run the drug-indications importer as a standalone async entrypoint."""
     loop = asyncio.get_event_loop()
     await init_db(db, loop)
     try:
-        return await import_drug_indications(test_mode=test_mode, import_id=import_id)
+        return await import_drug_indications(
+            test_mode=test_mode,
+            import_id=import_id,
+            batch_size=batch_size,
+            test_limit=test_limit,
+            allow_empty=allow_empty,
+        )
     finally:
         await db.disconnect()

@@ -4,7 +4,6 @@ import asyncio
 import datetime
 import json
 import logging
-import os
 from contextlib import suppress
 from dataclasses import dataclass
 from importlib import import_module
@@ -13,6 +12,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from db.config import load_control_settings, load_live_progress_settings, resolve_db_schema
 from db.models import db
 from process.import_status_events import enqueue_status_event, flush_status_events
 from process.label_publish import claim_label_run, require_label_completion_session
@@ -21,6 +21,8 @@ from process.live_progress import (
     reset_live_progress_context,
     set_live_progress_context,
 )
+
+STATUS_EVENT_TERMINAL_FLUSH_SECONDS = 0.25
 
 
 @dataclass(frozen=True)
@@ -168,7 +170,7 @@ async def _mark_kwargs_success(control_task: ControlTask, target_result: Any) ->
 
 
 async def _live_progress_heartbeat(run_id: str, importer: str, target_function: str, started_at: str) -> None:
-    interval = float(os.getenv("HLTHPRT_IMPORT_LIVE_PROGRESS_HEARTBEAT_SECONDS", "15"))
+    interval = load_live_progress_settings().heartbeat_seconds
     if interval <= 0:
         return
     phase = f"{target_function} running"
@@ -217,10 +219,7 @@ def _terminal_progress_from_result(target_function: str, result: Any) -> dict[st
 
 
 async def _flush_terminal_status_events() -> None:
-    timeout = float(os.getenv("HLTHPRT_IMPORT_STATUS_EVENT_TERMINAL_FLUSH_SECONDS", "0.25"))
-    if timeout <= 0:
-        return
-    await flush_status_events(timeout_seconds=timeout)
+    await flush_status_events(timeout_seconds=STATUS_EVENT_TERMINAL_FLUSH_SECONDS)
 
 
 async def mark_control_run(
@@ -263,7 +262,7 @@ async def _record_control_run_transition(
     """Record in the current session without setup DDL or progress projection."""
     if not run_id:
         return
-    schema = os.getenv("DB_SCHEMA") or "rx_data"
+    schema = resolve_db_schema()
     progress_payload_dict = progress or _default_progress_payload(status, progress_message)
     transition = _run_transition_from_status(
         run_id=run_id,
@@ -276,7 +275,7 @@ async def _record_control_run_transition(
     changed = await db.status(
         _control_run_transition_statement(schema, status),
         run_id=run_id,
-        label_node=os.getenv("HLTHPRT_IMPORT_NODE_ID") or None,
+        label_node=load_control_settings().import_node_id or None,
         status=status,
         phase_detail=phase_detail,
         started_at=transition.started_at,
@@ -400,7 +399,7 @@ def _status_event_payload(
 
 async def ensure_import_run_table() -> None:
     """Create the import-run table used by controlled import workers."""
-    schema = os.getenv("DB_SCHEMA") or "rx_data"
+    schema = resolve_db_schema()
     await db.status(f"CREATE SCHEMA IF NOT EXISTS {schema};")
     await db.status(
         f"""

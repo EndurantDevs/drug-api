@@ -24,6 +24,17 @@ from api.control_worker_manifest import (
     worker_job_name,
     worker_python,
 )
+from db.config import (
+    child_process_env,
+    load_control_settings,
+    load_kubernetes_runtime_settings,
+    resolve_db_schema,
+    resolve_worker_job_image,
+    resolve_worker_job_namespace,
+    resolve_worker_launcher,
+    resolve_worker_log_dir,
+    resolve_worker_state_dir,
+)
 from db.connection import db
 from process.label_publish import _is_immutable_worker_image, label_publication_protocol
 from process.result_publication_authority import schema_name
@@ -91,7 +102,7 @@ async def ensure_worker_request(worker_request_dict: dict[str, Any]) -> dict[str
 async def _replace_unclaimed_label_worker(spec, worker_request_dict, state_dict):
     """Serialize startup repair while retaining all original Job and run evidence."""
     run_id = worker_request_dict.get("run_id")
-    schema = schema_name(os.getenv("DB_SCHEMA") or "rx_data")
+    schema = schema_name(resolve_db_schema())
     try:
         async with asyncio.timeout(15), db.acquire() as connection:
             await connection.status("SET LOCAL lock_timeout = '5s'")
@@ -148,7 +159,7 @@ async def _settle_label_job_creation(spec, worker_request_dict, state_dict):
 
 def _require_unclaimed_label_run(run_row_dict, run_id, schema):
     """Require one queued admission with no runtime claim or publication identity."""
-    node_id = os.getenv("HLTHPRT_IMPORT_NODE_ID") or None
+    node_id = load_control_settings().import_node_id or None
     metrics_dict = dict((run_row_dict or {}).get("metrics") or {})
     progress_dict = dict((run_row_dict or {}).get("progress") or {})
     if (
@@ -198,7 +209,7 @@ def _start_process(spec: WorkerSpec) -> int:
         process = subprocess.Popen(
             command_args,
             cwd=str(_repo_root()),
-            env=os.environ.copy(),
+            env=child_process_env(),
             stdout=log_handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -234,7 +245,7 @@ def _worker_state(spec: WorkerSpec, payload: dict[str, Any] | None = None) -> di
 
 
 def _launcher_mode() -> str:
-    return os.getenv("HLTHPRT_WORKER_LAUNCHER", "process").strip().lower()
+    return resolve_worker_launcher()
 
 
 def _ensure_kubernetes_job(
@@ -244,7 +255,7 @@ def _ensure_kubernetes_job(
     *,
     previous_job_uid: str | None = None,
 ) -> dict[str, Any]:
-    image = os.getenv("HLTHPRT_WORKER_JOB_IMAGE", "").strip()
+    image = resolve_worker_job_image()
     if not image:
         return {**state, "status": "failed", "message": "HLTHPRT_WORKER_JOB_IMAGE is not configured"}
 
@@ -452,7 +463,7 @@ def _terminal_job_status(job):
 
 
 def _kubernetes_namespace() -> str:
-    override = os.getenv("HLTHPRT_WORKER_JOB_NAMESPACE", "").strip()
+    override = resolve_worker_job_namespace()
     if override:
         return override
     try:
@@ -462,7 +473,7 @@ def _kubernetes_namespace() -> str:
 
 
 def _is_kubernetes_configured() -> bool:
-    return bool(os.getenv("KUBERNETES_SERVICE_HOST")) and _K8S_API_TOKEN.exists()
+    return bool(load_kubernetes_runtime_settings().service_host) and _K8S_API_TOKEN.exists()
 
 
 _kubernetes_configured = _is_kubernetes_configured
@@ -475,8 +486,9 @@ class _KubernetesApiError(RuntimeError):
 
 
 def _kubernetes_request(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-    host = os.getenv("KUBERNETES_SERVICE_HOST", "").strip()
-    port = os.getenv("KUBERNETES_SERVICE_PORT", "443").strip()
+    runtime = load_kubernetes_runtime_settings()
+    host = runtime.service_host
+    port = runtime.service_port
     if not host:
         raise _KubernetesApiError(0, "KUBERNETES_SERVICE_HOST is not configured")
     try:
@@ -589,7 +601,7 @@ def _find_running_pid(spec: WorkerSpec) -> int | None:
 
 
 def _is_process_on_current_node(process_text: str) -> bool:
-    node_id = os.getenv("HLTHPRT_IMPORT_NODE_ID", "").strip()
+    node_id = (load_control_settings().import_node_id or "").strip()
     if not node_id:
         return True
     key = "HLTHPRT_IMPORT_NODE_ID="
@@ -621,11 +633,11 @@ def _main_path() -> Path:
 
 
 def _state_dir() -> Path:
-    return Path(os.getenv("HLTHPRT_WORKER_STATE_DIR") or "/tmp/healthporta-workers/drug").resolve()
+    return resolve_worker_state_dir()
 
 
 def _log_dir() -> Path:
-    return Path(os.getenv("HLTHPRT_WORKER_LOG_DIR") or "/tmp/healthporta-workers/drug/logs").resolve()
+    return resolve_worker_log_dir()
 
 
 def _safe_name(value: str) -> str:

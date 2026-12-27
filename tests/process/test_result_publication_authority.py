@@ -433,8 +433,6 @@ async def test_indication_scan_holds_one_context_transaction_without_a_dependenc
     monkeypatch.setattr(drug_indications, "_load_official_condition_context", clinical_inputs)
     monkeypatch.setattr(drug_indications, "_scan_condition_evidence", scan)
     monkeypatch.setattr(drug_indications, "_create_indexes", indexes)
-    monkeypatch.setenv("HLTHPRT_DRUG_INDICATIONS_MIN_ROWS", "0")
-    monkeypatch.delenv("HLTHPRT_DRUG_INDICATIONS_PUBLISH_TEST_MODE", raising=False)
 
     build_outcome = await drug_indications._build_evidence_stage(
         evidence_cls, "rx_data", "20260921", 100, 10, True, None
@@ -570,7 +568,6 @@ async def test_clinical_read_failure_closes_connection_and_never_fabricates_iden
     monkeypatch.setattr(
         drug_indications, "_read_clinical_rows", AsyncMock(side_effect=RuntimeError("synthetic read failure"))
     )
-    monkeypatch.delenv("HLTHPRT_DRUG_INDICATIONS_ALLOW_EMPTY", raising=False)
     if test_mode:
         assert await drug_indications._fetch_clinical_rows(test_mode=True) == ([], [], None)
     else:

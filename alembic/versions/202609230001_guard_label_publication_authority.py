@@ -4,12 +4,12 @@ Revision ID: 202609230001
 Revises: 202609210001
 """
 
-import os
 import re
 
 import sqlalchemy as sa
 
 from alembic import op
+from db.config import resolve_db_schema
 
 revision = "202609230001"
 down_revision = "202609210001"
@@ -42,7 +42,7 @@ END;
 
 
 def _schema():
-    schema = os.getenv("DB_SCHEMA") or "rx_data"
+    schema = resolve_db_schema()
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema) or len(schema.encode()) > 63:
         raise RuntimeError("result publication schema is invalid")
     return op.get_bind().dialect.identifier_preparer.quote_schema(schema)

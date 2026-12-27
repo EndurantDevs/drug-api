@@ -3,10 +3,9 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import inspect
-import os
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Optional, Tuple
+from typing import Any, AsyncIterator, Tuple
 
 from sanic.exceptions import NotFound
 from sqlalchemy import delete as sa_delete
@@ -21,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.schema import Table as SATable
 
+from db.config import load_database_settings
 from db.statement_adapters import (
     DeleteAdapter,
     FuncProxy,
@@ -143,10 +143,7 @@ def _current_session_or_none() -> AsyncSession | None:
         return None
 
 
-def _is_env_enabled(value: Optional[str], default: bool = False) -> bool:
-    if value is None:
-        return default
-    return value.lower() in {"1", "true", "on", "yes"}
+_ASYNC_DB_DRIVER = "postgresql+asyncpg"
 
 
 @dataclass
@@ -169,31 +166,24 @@ class Database:
             if self.engine is not None:
                 return
 
-            driver = os.getenv("HLTHPRT_DB_DRIVER") or os.getenv("DB_DRIVER") or "postgresql+asyncpg"
-            if driver == "asyncpg":
-                driver = "postgresql+asyncpg"
-            if driver != "postgresql+asyncpg":
-                raise RuntimeError(f"drug-api requires SQLAlchemy asyncpg driver, got {driver!r}")
-
+            db_settings = load_database_settings()
             url = URL.create(
-                drivername=driver,
-                username=os.getenv("HLTHPRT_DB_USER") or os.getenv("DB_USER") or "postgres",
-                password=os.getenv("HLTHPRT_DB_PASSWORD") or os.getenv("DB_PASSWORD") or "",
-                host=os.getenv("HLTHPRT_DB_HOST") or os.getenv("DB_HOST") or "127.0.0.1",
-                port=int(os.getenv("HLTHPRT_DB_PORT") or os.getenv("DB_PORT") or "5432"),
-                database=os.getenv("HLTHPRT_DB_DATABASE") or os.getenv("DB_DATABASE") or "postgres",
+                drivername=_ASYNC_DB_DRIVER,
+                username=db_settings.user,
+                password=db_settings.password,
+                host=db_settings.host,
+                port=db_settings.port,
+                database=db_settings.database,
             )
 
-            pool_min = int(os.getenv("HLTHPRT_DB_POOL_MIN_SIZE") or os.getenv("DB_POOL_MIN_SIZE") or "1")
-            pool_max = int(os.getenv("HLTHPRT_DB_POOL_MAX_SIZE") or os.getenv("DB_POOL_MAX_SIZE") or "10")
-            pool_size = max(pool_min, 1)
-            max_overflow = max(pool_max - pool_size, 0)
+            pool_size = max(db_settings.pool_min_size, 1)
+            max_overflow = max(db_settings.pool_max_size - pool_size, 0)
 
             engine = create_async_engine(
                 url,
                 pool_size=pool_size,
                 max_overflow=max_overflow,
-                echo=_is_env_enabled(os.getenv("HLTHPRT_DB_ECHO") or os.getenv("DB_ECHO")),
+                echo=db_settings.is_echo_enabled,
                 pool_pre_ping=True,
                 connect_args={"server_settings": {"jit": "off"}},
             )

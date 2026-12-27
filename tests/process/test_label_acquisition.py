@@ -207,11 +207,14 @@ async def test_sequential_imports_have_distinct_stages_and_independent_counts(ac
 @pytest.mark.asyncio
 async def test_standalone_and_capped_sample_entry_points_remain_available(acquisition):
     result = await label.init_label_file({"redis": acquisition.redis, "job_id": "standalone"})
-    assert result["run_id"] is None and result["imported_label_count"] == 3
-    result = await label.init_label_file(
+    assert result["run_id"] is None and result["imported_label_count"] == 3 and result["published"] is True
+    previous_live_rows = list(acquisition.stage_rows_by_name["label"])
+    sample_result = await label.init_label_file(
         {"redis": acquisition.redis}, {"run_id": "sample-run", "test_mode": True, "max_records": 1}
     )
-    assert result["source_label_count"] == result["imported_label_count"] == 1
+    assert sample_result["source_label_count"] == sample_result["imported_label_count"] == 1
+    assert sample_result["published"] is False
+    assert acquisition.stage_rows_by_name["label"] == previous_live_rows
 
 
 @pytest.mark.asyncio
@@ -233,6 +236,7 @@ async def test_real_streamed_archive_matches_queued_projection_with_no_redis_rec
     async def copy_archive(_url, destination):
         shutil.copyfile(archive, destination)
 
+    monkeypatch.delenv("HLTHPRT_SAVE_PER_PACK", raising=False)
     monkeypatch.setenv("SAVE_PER_PACK", "100")
     monkeypatch.setattr(partition_download, "download_it_and_save", copy_archive)
     monkeypatch.setattr(partition_download, "enqueue_live_progress", Mock())

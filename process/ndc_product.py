@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import os
 import re
 import uuid
 from typing import Optional
@@ -9,6 +8,7 @@ import msgpack
 from arq import create_pool
 from dateutil.parser import parse as parse_date
 
+from db.config import resolve_db_schema, resolve_main_rx_json_url, resolve_ndc_queue_name
 from db.connection import init_db
 from db.models import Package, Product, db
 from process.control_lifecycle import ensure_import_run_table
@@ -28,9 +28,8 @@ from process.redis_config import redis_settings
 logger = logging.getLogger(__name__)
 
 product_description_re = re.compile(r"(\d+) (.*?) in (\d+) (.*?) \(\d+-\d+-\d+\)")
-NDC_QUEUE_NAME = (
-    os.environ.get("HLTHPRT_ARQ_QUEUE_NDC") or os.environ.get("ARQ_QUEUE_NDC") or "arq:queue:drug-api-import-ndc"
-)
+NDC_QUEUE_NAME = resolve_ndc_queue_name()
+DEFAULT_TEST_MAX_RECORDS = 5000
 
 
 def _derive_is_otc(res: dict) -> Optional[bool]:
@@ -190,7 +189,7 @@ async def init_file(ctx, task=None):
     task = task if isinstance(task, dict) else {}
     standalone_id = uuid.uuid5(uuid.NAMESPACE_URL, str(ctx["job_id"])) if ctx.get("job_id") else uuid.uuid4()
     run_id = task.get("run_id") or "ndc-" + standalone_id.hex
-    attempt = new_ndc_attempt(run_id, os.getenv("DB_SCHEMA") or "rx_data")
+    attempt = new_ndc_attempt(run_id, resolve_db_schema())
     # Each partition inherits only this attempt, never a previous worker's context.
     local_context_dict = {"ndc_attempt": attempt}
 
@@ -203,11 +202,11 @@ async def init_file(ctx, task=None):
             await ensure_import_run_table()
             await create_ndc_stages(db, attempt, standalone=not bool(task.get("run_id")))
         is_sample = bool(task.get("test_mode") or task.get("test"))
-        max_records = int(task.get("max_records") or os.getenv("HLTHPRT_DRUG_IMPORT_TEST_MAX_RECORDS") or 5000)
+        max_records = int(task.get("max_records") or DEFAULT_TEST_MAX_RECORDS)
         if max_records <= 0:
             raise ValueError("NDC sample record limit must be positive")
         manifest = await acquire_ndc_manifest(
-            os.environ["HLTHPRT_MAIN_RX_JSON_URL"],
+            resolve_main_rx_json_url(),
             sample=is_sample,
             max_records=max_records,
         )
@@ -292,7 +291,7 @@ def _announce_ndc_handoff(attempt):
         logger.warning("NDC handoff event unavailable; native handoff is already committed")
 
 
-async def main():
+async def main(test_mode=False, max_records=None):
     """Enqueue the default NDC import manifest task."""
     redis = await create_pool(
         redis_settings(),
@@ -300,6 +299,12 @@ async def main():
         job_serializer=msgpack.packb,
         job_deserializer=lambda b: msgpack.unpackb(b, raw=False),
     )
+    if test_mode or max_records is not None:
+        task_dict = {"test_mode": bool(test_mode)}
+        if max_records is not None:
+            task_dict["max_records"] = max_records
+        await redis.enqueue_job("init_file", task_dict)
+        return
     await redis.enqueue_job("init_file")
 
 

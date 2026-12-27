@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import json
-import os
 import re
 import uuid
 from datetime import datetime
@@ -11,6 +10,12 @@ from typing import Any
 
 from sqlalchemy import text
 
+from db.config import (
+    load_control_settings,
+    load_label_worker_identity,
+    resolve_db_schema,
+    resolve_worker_launcher,
+)
 from db.connection import ConnectionProxy, _current_session_or_none
 from process.result_publication_authority import (
     publish_local_result_generation,
@@ -92,7 +97,7 @@ def label_publication_intent(ctx, schema):
         "attempt_id": ctx["import_date"],
         "schema": schema,
         "stage_oid": ctx["label_stage_oid"],
-        "node_id": os.getenv("HLTHPRT_IMPORT_NODE_ID") or None,
+        "node_id": load_control_settings().import_node_id or None,
         "source_label_count": ctx["context"]["label_count"],
     }
 
@@ -113,7 +118,7 @@ async def claim_label_run(database, ctx, run_id):
     if not run_id:
         return
     require_label_completion_session()
-    schema = schema_name(os.getenv("DB_SCHEMA") or "rx_data")
+    schema = schema_name(resolve_db_schema())
     claim_dict = _label_worker_claim(ctx, run_id)
     changed = await database.status(
         text(f"""
@@ -130,7 +135,7 @@ async def claim_label_run(database, ctx, run_id):
                 OR (status='running' AND metrics->'label_worker_claim'=CAST(:claim AS jsonb)))
         """),
         run_id=run_id,
-        node_id=os.getenv("HLTHPRT_IMPORT_NODE_ID") or None,
+        node_id=load_control_settings().import_node_id or None,
         metrics=json.dumps({"label_worker_claim": claim_dict}),
         claim=json.dumps(claim_dict),
     )
@@ -140,11 +145,12 @@ async def claim_label_run(database, ctx, run_id):
 
 def _label_worker_claim(ctx, run_id):
     """Snapshot the immutable image supplied with the actual worker's Job identity."""
-    job_name = os.getenv("HLTHPRT_LABEL_WORKER_JOB_NAME") or None
-    job_uid = os.getenv("HLTHPRT_LABEL_WORKER_JOB_UID") or None
+    identity = load_label_worker_identity()
+    job_name = identity.job_name
+    job_uid = identity.job_uid
     image = None
     if job_name or job_uid:
-        image = os.getenv("HLTHPRT_WORKER_JOB_IMAGE") or None
+        image = identity.worker_image
         if not job_name or not job_uid or not _is_immutable_worker_image(image):
             raise RuntimeError("Label worker claim requires its exact immutable runtime image and Job identity")
     claim_id = ctx.get("label_worker_claim_id") or uuid.uuid4().hex
@@ -176,7 +182,7 @@ async def _refuse_label_claim(database, schema, run_id, claim_dict):
            AND metrics->'label_worker_claim'=CAST(:claim AS jsonb)
         """),
         run_id=run_id,
-        node_id=os.getenv("HLTHPRT_IMPORT_NODE_ID") or None,
+        node_id=load_control_settings().import_node_id or None,
         claim=json.dumps(claim_dict),
     )
     if canceled == 1:
@@ -265,7 +271,7 @@ async def _commit_label_publication(database, ctx, schema, suffix):
             "attempt_id": suffix,
             "schema": schema,
             "table_oid": oid,
-            "node_id": os.getenv("HLTHPRT_IMPORT_NODE_ID") or None,
+            "node_id": load_control_settings().import_node_id or None,
             "source_label_count": expected,
             "imported_label_count": count,
             "generation": state["generation"],
@@ -340,7 +346,9 @@ async def _await_label_reconciliation(database, ctx, schema, suffix, expected):
 async def complete_label_publication(database, ctx):
     """Return only committed completion, retaining uncertain outcomes for reconciliation."""
     require_label_completion_session()
-    schema = schema_name(os.getenv("DB_SCHEMA") or "rx_data")
+    if ctx.get("test_mode"):
+        raise ValueError("Truncated label sample runs cannot publish to live tables")
+    schema = schema_name(resolve_db_schema())
     suffix = schema_name(ctx["import_date"])
     ctx.pop("label_publication_candidate", None)
     ctx.pop("label_commit_unknown", None)
@@ -428,7 +436,8 @@ async def reconcile_managed_label_run(database, run_id):
     require_label_completion_session()
     if type(run_id) is not str or not run_id:
         raise ValueError("Label recovery requires one managed run ID")
-    schema = schema_name(os.getenv("DB_SCHEMA") or "rx_data")
+    schema = schema_name(resolve_db_schema())
+    node_id = load_control_settings().import_node_id or None
     async with asyncio.timeout(15), database.transaction():
         await database.status("SET LOCAL lock_timeout = '10s'")
         await database.status("SET LOCAL statement_timeout = '10s'")
@@ -441,9 +450,7 @@ async def reconcile_managed_label_run(database, run_id):
             ),
             run_id=run_id,
         )
-        if run_row_dict is None or (
-            os.getenv("HLTHPRT_IMPORT_NODE_ID") and run_row_dict["node_id"] != os.getenv("HLTHPRT_IMPORT_NODE_ID")
-        ):
+        if run_row_dict is None or (node_id and run_row_dict["node_id"] != node_id):
             raise RuntimeError("Label recovery run identity differs")
         if (run_row_dict["metrics"] or {}).get("label_publication_intent") is None:
             return await _reconcile_before_stage(database, schema, run_row_dict)
@@ -502,7 +509,7 @@ async def _reconcile_before_stage(database, schema, run_row_dict):
     if protocol != expected or (run_row_dict["metrics"] or {}).get("label_publication") is not None:
         raise RuntimeError("Label recovery requires the exact retained attempt identity or admission protocol")
     claim, image = _retained_label_claim(run_row_dict)
-    if os.getenv("HLTHPRT_WORKER_LAUNCHER", "process").strip().lower() != "kubernetes":
+    if resolve_worker_launcher() != "kubernetes":
         raise RuntimeError("Label pre-stage recovery requires exact terminal worker evidence")
     worker = await asyncio.to_thread(
         _kubernetes_worker_state, _BY_IMPORTER["label"], claimed_job_name=claim["job_name"]
@@ -543,7 +550,7 @@ def _retained_label_claim(run_row_dict):
     ):
         raise RuntimeError("Label pre-stage recovery requires the exact worker claim")
     if claim.get("format") == "label-worker-claim-v1" and set(claim) == fields:
-        image = os.getenv("HLTHPRT_WORKER_JOB_IMAGE")
+        image = load_label_worker_identity().worker_image
     elif claim.get("format") == "label-worker-claim-v2" and set(claim) == fields | {"worker_image"}:
         image = claim["worker_image"]
     else:

@@ -3,7 +3,6 @@
 import datetime
 import hashlib
 import json
-import os
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -11,6 +10,7 @@ from itertools import batched
 
 from sqlalchemy import MetaData, text
 
+from db.config import load_control_settings, resolve_ndc_publication_mode
 from db.drug_snapshot_runtime.model_copy import copy_projection, copy_record_batch
 from db.drug_snapshot_runtime.model_indexes import (
     create_table_constraints,
@@ -56,10 +56,7 @@ class NdcAttempt:
 
 def ndc_publication_mode() -> str:
     """Select publication authority only from trusted process configuration."""
-    mode = os.getenv("HLTHPRT_NDC_PUBLICATION_MODE", "direct")
-    if mode not in {"direct", "handoff"}:
-        raise ValueError("HLTHPRT_NDC_PUBLICATION_MODE must be direct or handoff")
-    return mode
+    return resolve_ndc_publication_mode()
 
 
 def new_ndc_attempt(run_id: str, schema: str) -> NdcAttempt:
@@ -67,7 +64,7 @@ def new_ndc_attempt(run_id: str, schema: str) -> NdcAttempt:
     if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
         raise ValueError("unsupported NDC schema identifier")
     mode = ndc_publication_mode()
-    node_id = os.getenv("HLTHPRT_IMPORT_NODE_ID") if mode == "handoff" else None
+    node_id = load_control_settings().import_node_id if mode == "handoff" else None
     if mode == "handoff" and (
         schema != "rx_data"
         or not node_id

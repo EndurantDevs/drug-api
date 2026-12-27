@@ -1,10 +1,10 @@
 """Canonical label model usable by application and archive runtimes."""
 
-import os
-
 from sqlalchemy import JSON, Column, String
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import DeclarativeBase
+
+from db.config import resolve_db_schema
 
 
 class LabelMetadataBase(DeclarativeBase):
@@ -13,7 +13,7 @@ class LabelMetadataBase(DeclarativeBase):
 
 class Label(LabelMetadataBase):
     __tablename__ = "label"
-    __table_args__ = ({"schema": os.getenv("DB_SCHEMA") or "rx_data", "extend_existing": True},)
+    __table_args__ = ({"schema": resolve_db_schema(), "extend_existing": True},)
     abuse = Column(String)
     abuse_table = Column(String)
     controlled_substance = Column(String)

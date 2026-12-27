@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-import os
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from arq.connections import RedisSettings
 
+from db.config import resolve_redis_address
+
 
 def redis_dsn() -> str:
-    """Return a Redis DSN with password characters safely quoted."""
-    raw = os.environ.get("HLTHPRT_REDIS_ADDRESS") or os.environ.get("REDIS_URL") or "redis://127.0.0.1:6379/0"
+    """Return a Redis DSN with credentials safely percent-encoded."""
+    raw = resolve_redis_address()
     parsed = urlsplit(raw)
     if parsed.scheme != "redis" or not parsed.username or parsed.password is None:
         return raw
@@ -16,7 +17,9 @@ def redis_dsn() -> str:
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     port = f":{parsed.port}" if parsed.port else ""
-    netloc = f":{quote(parsed.password, safe='')}@{host}{port}"
+    username = quote(unquote(parsed.username), safe="")
+    password = quote(unquote(parsed.password), safe="")
+    netloc = f"{username}:{password}@{host}{port}"
     return urlunsplit((parsed.scheme, netloc, parsed.path or "/0", parsed.query, parsed.fragment))
 
 

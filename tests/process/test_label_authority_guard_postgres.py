@@ -116,6 +116,7 @@ async def test_label_guard_enforces_ordinary_and_protected_publication(monkeypat
     runtime = "writer_" + identity
     owner = "owner_" + identity
     publisher = "publisher_" + identity
+    monkeypatch.setenv("HLTHPRT_DB_SCHEMA", schema)
     monkeypatch.setenv("DB_SCHEMA", schema)
     database_url = _database_url()
     engine = create_engine(database_url.set(drivername="postgresql+psycopg2"))
