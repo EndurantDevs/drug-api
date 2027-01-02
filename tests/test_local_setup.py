@@ -32,7 +32,7 @@ def test_uv_lock_is_the_only_binary_dependency_install_path():
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
     uv = project["tool"]["uv"]
-    assert project["project"]["requires-python"] == ">=3.14"
+    assert project["project"]["requires-python"] == ">=3.15"
     assert uv == {"package": False, "no-build": True, "required-version": "==0.14.0"}
     assert not (root / "requirements.txt").exists()
     assert not (root / "requirements-dev.txt").exists()

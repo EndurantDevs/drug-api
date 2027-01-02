@@ -55,7 +55,7 @@ HealthPorta can be used as:
 For AI-agent connectivity, see the [MCP integration guide](https://app.healthporta.com/mcp).
 
 ## Local Setup
-Install `uv`, PostgreSQL 18 and Redis 7. The project accepts Python 3.14 or
+Install `uv`, PostgreSQL 18 and Redis 7. The project accepts Python 3.15 or
 newer. Start PostgreSQL and Redis locally, then run from the repository root:
 
 ```bash

@@ -61,7 +61,7 @@ def test_public_ci_is_hosted_with_bounded_permissions_and_runs_import_checks():
     assert "test_process_" in commands or "tests/process/" in commands
     managed_python = next(step for step in job["steps"] if step.get("name") == "Install uv-managed Python")
     assert set(managed_python) == {"name", "run"}
-    assert "uv --no-config venv --managed-python --python 3.14.7" in managed_python["run"]
+    assert "uv --no-config venv --managed-python --python 3.15.3" in managed_python["run"]
     assert '"$RUNNER_TEMP/uv-python.XXXXXX"' in managed_python["run"]
     assert '"$GITHUB_PATH"' in managed_python["run"]
     assert '"$GITHUB_ENV"' in managed_python["run"]
